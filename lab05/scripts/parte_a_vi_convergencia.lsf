@@ -1,0 +1,141 @@
+# Lab 5 - Parte (a) vi: Testes de Convergencia no Solver EME
+# 1) Convergencia com o numero de modos (via mode convergence sweep nativo)
+# 2) Convergencia com o numero de celulas: Aproximacao em Degraus vs. CVCS
+
+newproject;
+clear;
+
+# --- Parametros do caso de referencia (Taper linear 0.5 -> 2.0 um, L = 5.0 um) ---
+w1 = 0.5e-6;
+w2 = 2.0e-6;
+thick = 0.22e-6;
+L_taper = 5.0e-6;
+L_port = 1.0e-6;
+lambda0 = 1.55e-6;
+M_max = 30;          # Teto de modos para o mode convergence sweep
+
+# =========================================================================
+# ETAPA 1: Construcao da geometria e do solver EME base
+# =========================================================================
+addrect;
+set("name", "wg_in");
+set("x min", -L_port); set("x max", 0);
+set("y", 0); set("y span", w1);
+set("z", 0); set("z span", thick);
+set("material", "Si (Silicon) - Palik");
+
+addrect;
+set("name", "wg_out");
+set("x min", L_taper); set("x max", L_taper + L_port);
+set("y", 0); set("y span", w2);
+set("z", 0); set("z span", thick);
+set("material", "Si (Silicon) - Palik");
+
+vtx = [0, 0.5*w1; L_taper, 0.5*w2; L_taper, -0.5*w2; 0, -0.5*w1];
+addpoly;
+set("name", "taper_body");
+set("x", 0); set("y", 0); set("z", 0); set("z span", thick);
+set("vertices", vtx);
+set("material", "Si (Silicon) - Palik");
+
+addeme;
+set("index", 1.444);
+set("wavelength", lambda0);
+set("x min", -0.5e-6);
+set("y", 0); set("y span", 4.5e-6);
+set("z", 0); set("z span", 2.0e-6);
+set("number of cell groups", 3);
+set("group spans", [0.5e-6; L_taper; 0.5e-6]);
+set("cells", [1; 30; 1]);
+set("subcell method", [0; 1; 0]);
+set("number of modes for all cell groups", M_max);
+
+setnamed("EME::Ports::port_1", "use full simulation span", 1);
+setnamed("EME::Ports::port_1", "mode selection", "fundamental TE mode");
+setnamed("EME::Ports::port_2", "use full simulation span", 1);
+setnamed("EME::Ports::port_2", "mode selection", "fundamental TE mode");
+
+select("EME::Ports::port_1");
+shiftselect("EME::Ports::port_2");
+updateportmodes;
+
+save("../simulations/lab05_parte_a_vi.lms");
+
+# =========================================================================
+# ETAPA 2: Convergencia com o Numero de Modos (mode convergence sweep)
+# =========================================================================
+run;
+
+setemeanalysis("propagation sweep", 0);
+setemeanalysis("mode convergence sweep", 1);
+setemeanalysis("start mode", 1);
+setemeanalysis("mode interval", 1);
+emesweep("mode convergence sweep");
+
+S_conv  = getemesweep("S_mode_convergence_sweep");
+M_vec   = S_conv.modes;
+T_modos = pinch(abs(S_conv.s21)^2) * 100;
+
+# Desativa o mode convergence sweep antes da etapa de celulas
+setemeanalysis("mode convergence sweep", 0);
+
+# =========================================================================
+# ETAPA 3: Convergencia com o Numero de Celulas (Degraus vs. CVCS, 20 modos)
+# =========================================================================
+N_cel_vec = [2, 4, 6, 8, 10, 15, 20, 30, 40, 50];
+n_C = length(N_cel_vec);
+T_cel_all = matrix(n_C, 2);   # Coluna 1: Degraus (0) | Coluna 2: CVCS (1)
+
+for (metodo = 0:1) {
+    for (j = 1:n_C) {
+        switchtolayout;
+        setnamed("EME", "number of modes for all cell groups", 20);
+        setnamed("EME", "cells", [1; N_cel_vec(j); 1]);
+        setnamed("EME", "subcell method", [0; metodo; 0]);
+
+        select("EME::Ports::port_1");
+        shiftselect("EME::Ports::port_2");
+        updateportmodes;
+
+        run;
+        emepropagate;
+
+        S = getresult("EME", "user s matrix");
+        T_cel_all(j, metodo + 1) = abs(S(2, 1))^2 * 100;
+    }
+}
+
+save;
+
+# =========================================================================
+# ETAPA 4: Impressao das tabelas e exportacao dos graficos
+# =========================================================================
+? "==============================================";
+? "  CONVERGENCIA EM MODOS (30 celulas, CVCS)    ";
+? "  N_modos  |  Transmissao TE0 -> TE0 (%)      ";
+? "==============================================";
+for (i = 1:length(M_vec)) {
+    ? "    " + num2str(M_vec(i)) + "     |         " + num2str(T_modos(i), "%.4f");
+}
+
+? "==============================================================";
+? "  CONVERGENCIA EM CELULAS (20 modos): Degraus vs. CVCS        ";
+? "  N_celulas  |  T Degraus (%)  |  T CVCS (%)  |  Diferenca (%)";
+? "==============================================================";
+for (j = 1:n_C) {
+    diff_T = abs(T_cel_all(j, 2) - T_cel_all(j, 1));
+    ? "     " + num2str(N_cel_vec(j)) + "      |     " +
+      num2str(T_cel_all(j, 1), "%.4f") + "    |   " +
+      num2str(T_cel_all(j, 2), "%.4f") + "   |     " +
+      num2str(diff_T, "%.4f");
+}
+? "==============================================================";
+
+closeall;
+plot(M_vec, T_modos, "Numero de Modos", "Transmissao TE0 -> TE0 (%)", "Parte A(vi): Convergencia com o Numero de Modos");
+exportfigure("../images/parte_a_vi_conv_modos.png");
+
+closeall;
+plot(N_cel_vec, T_cel_all, "Numero de Celulas no Taper", "Transmissao TE0 -> TE0 (%)", "Parte A(vi): Convergencia em Celulas (Degraus vs. CVCS)");
+legend("Aproximacao em Degraus", "Metodo CVCS");
+exportfigure("../images/parte_a_vi_conv_celulas.png");

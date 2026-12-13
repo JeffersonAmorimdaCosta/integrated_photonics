@@ -1,0 +1,178 @@
+# Lab 5 - Parte (a) v: Varredura da Constante Adiabatica (alfa de 0,6 a 2,0)
+# Integra a Eq. (1) usando neff(W) do FDE e avalia comprimento L(alfa), T(%) e IL(dB)
+
+newproject;
+clear;
+
+# --- Parametros fisicos e geometricos ---
+w1 = 0.5e-6;
+w2 = 2.0e-6;
+thick = 0.22e-6;
+L_port = 1.0e-6;
+lambda0 = 1.55e-6;
+
+# =========================================================================
+# ETAPA 1: Curva neff(W) via FDE (mesma fisica do item i, faixa 0.5 a 2.0 um)
+# =========================================================================
+n_w = 31;
+W_fde = linspace(w1, w2, n_w);
+neff_fde = matrix(n_w, 1);
+
+addrect;
+set("name", "wg_fde");
+set("x", 0); set("x span", 2e-6);
+set("y", 0); set("y span", w1);
+set("z", 0); set("z span", thick);
+set("material", "Si (Silicon) - Palik");
+
+addfde;
+set("solver type", "2D X normal");
+set("index", 1.444);
+set("wavelength", lambda0);
+set("x", 0);
+set("y", 0); set("y span", 4.5e-6);
+set("z", 0); set("z span", 2.0e-6);
+set("mesh cells y", 120);
+set("mesh cells z", 80);
+
+for (i = 1:n_w) {
+    switchtolayout;
+    setnamed("wg_fde", "y span", W_fde(i));
+    findmodes;
+    neff_fde(i) = real(getdata("FDE::data::mode1", "neff"));
+}
+
+# Interpolacao de neff(W) para integracao numerica da Eq. (1)
+n_pts_poly = 151;
+W_grid = linspace(w1, w2, n_pts_poly);
+neff_grid = interp(neff_fde, W_fde, W_grid);
+
+# =========================================================================
+# ETAPA 2: Loop em alfa (0.6 a 2.0) -> Integracao de L(alfa) + Simulacao EME
+# =========================================================================
+alfa_vec = [0.6, 0.8, 1.0, 1.2, 1.4, 1.6, 1.8, 2.0];
+n_alfa = length(alfa_vec);
+
+L_vec  = matrix(n_alfa, 1);
+T_vec  = matrix(n_alfa, 1);
+IL_vec = matrix(n_alfa, 1);
+
+for (a = 1:n_alfa) {
+    alfa_atual = alfa_vec(a);
+
+    # Integracao numerica da Eq. (1): dz/dW = 1 / (2 * tan(theta(W)))
+    z_adiab = matrix(n_pts_poly, 1);
+    z_adiab(1) = 0;
+
+    for (k = 2:n_pts_poly) {
+        theta_1 = alfa_atual * lambda0 / (2 * W_grid(k-1) * neff_grid(k-1));
+        theta_2 = alfa_atual * lambda0 / (2 * W_grid(k)   * neff_grid(k));
+        inv_slope_1 = 1 / (2 * tan(theta_1));
+        inv_slope_2 = 1 / (2 * tan(theta_2));
+        z_adiab(k) = z_adiab(k-1) + 0.5 * (inv_slope_1 + inv_slope_2) * (W_grid(k) - W_grid(k-1));
+    }
+
+    L_alfa = z_adiab(n_pts_poly);
+    L_vec(a) = L_alfa;
+
+    # Reconstrucao da geometria com o comprimento natural L_alfa
+    switchtolayout;
+    deleteall;
+
+    # Guias de entrada e saida
+    addrect;
+    set("name", "wg_in");
+    set("x min", -L_port); set("x max", 0);
+    set("y", 0); set("y span", w1);
+    set("z", 0); set("z span", thick);
+    set("material", "Si (Silicon) - Palik");
+
+    addrect;
+    set("name", "wg_out");
+    set("x min", L_alfa); set("x max", L_alfa + L_port);
+    set("y", 0); set("y span", w2);
+    set("z", 0); set("z span", thick);
+    set("material", "Si (Silicon) - Palik");
+
+    # Poligono do taper adiabatico
+    vtx = matrix(2 * n_pts_poly, 2);
+    for (k = 1:n_pts_poly) {
+        vtx(k, 1) = z_adiab(k);
+        vtx(k, 2) = 0.5 * W_grid(k);
+        vtx(2*n_pts_poly - k + 1, 1) = z_adiab(k);
+        vtx(2*n_pts_poly - k + 1, 2) = -0.5 * W_grid(k);
+    }
+
+    addpoly;
+    set("name", "taper_body");
+    set("x", 0); set("y", 0); set("z", 0); set("z span", thick);
+    set("vertices", vtx);
+    set("material", "Si (Silicon) - Palik");
+
+    # Solver EME ajustado para L_alfa
+    addeme;
+    set("index", 1.444);
+    set("wavelength", lambda0);
+    set("x min", -0.5e-6);
+    set("y", 0); set("y span", 4.5e-6);
+    set("z", 0); set("z span", 2.0e-6);
+    set("number of cell groups", 3);
+    set("group spans", [0.5e-6; L_alfa; 0.5e-6]);
+    set("cells", [1; 30; 1]);
+    set("subcell method", [0; 1; 0]);
+    set("number of modes for all cell groups", 15);
+
+    setnamed("EME::Ports::port_1", "use full simulation span", 1);
+    setnamed("EME::Ports::port_1", "mode selection", "fundamental TE mode");
+    setnamed("EME::Ports::port_2", "use full simulation span", 1);
+    setnamed("EME::Ports::port_2", "mode selection", "fundamental TE mode");
+
+    select("EME::Ports::port_1");
+    shiftselect("EME::Ports::port_2");
+    updateportmodes;
+
+    if (a == 1) {
+        save("../simulations/lab05_parte_a_v.lms");
+    } else {
+        save;
+    }
+
+    # Executa calculo modal e propagacao EME
+    run;
+    emepropagate;
+
+    # Extracao da matriz S (TE0 -> TE0)
+    S = getresult("EME", "user s matrix");
+    T_vec(a) = abs(S(2, 1))^2;
+    IL_vec(a) = -10 * log10(T_vec(a));
+}
+
+save;
+
+# =========================================================================
+# ETAPA 3: Impressao da tabela no console e exportacao dos graficos
+# =========================================================================
+? "==================================================================";
+? "  alfa  |  L_adiab (um)  |  Transmissao (%)  |  Perda Ins. (dB)   ";
+? "==================================================================";
+for (a = 1:n_alfa) {
+    ? "  " + num2str(alfa_vec(a), "%.1f") + "   |     " +
+      num2str(L_vec(a)*1e6, "%.3f") + "      |       " +
+      num2str(T_vec(a)*100, "%.2f") + "       |       " +
+      num2str(IL_vec(a), "%.4f");
+}
+? "==================================================================";
+
+closeall;
+plot(alfa_vec, T_vec * 100, "Constante Adiabatica (alfa)", "Transmissao TE0 -> TE0 (%)", "Parte A(v): Transmissao vs. alfa");
+setplot("y min", 55);
+setplot("y max", 101);
+exportfigure("../images/parte_a_v_transmissao_alfa.png");
+
+closeall;
+plot(alfa_vec, IL_vec, "Constante Adiabatica (alfa)", "Perda de Insercao (dB)", "Parte A(v): Perda de Insercao vs. alfa");
+exportfigure("../images/parte_a_v_perda_insercao_alfa.png");
+
+closeall;
+plot(alfa_vec, L_vec * 1e6, "Constante Adiabatica (alfa)", "Comprimento Integrado L (um)", "Parte A(v): Comprimento L(alfa) vs. alfa");
+exportfigure("../images/parte_a_v_comprimento_alfa.png");

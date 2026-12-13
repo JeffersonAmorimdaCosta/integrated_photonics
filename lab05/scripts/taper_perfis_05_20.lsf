@@ -1,0 +1,159 @@
+# taper_perfis_05_20.lsf
+# Item (a) iv: Comparacao de perfis de taper (0.5 um -> 2.0 um)
+# Eixos: x = propagacao, y = largura, z = espessura (h_wg = 220 nm)
+
+newproject;
+clear;
+
+# --- Parametros fisicos e geometricos ---
+h_wg = 220e-9;
+W1 = 0.5e-6;
+W2 = 2.0e-6;
+dW = W2 - W1;
+
+L_wg_io = 3.0e-6;
+W_sim = 5.0e-6;
+H_sim = 2.5e-6;
+lambda0 = 1.55e-6;
+
+N_sub = 25;
+L_min = 0.5e-6;
+L_max = 10.0e-6;
+n_pts = 39;
+
+perfis = {"linear", "parabolico", "exponencial", "cosseno"};
+n_perfis = length(perfis);
+
+L_vec = linspace(L_min, L_max, n_pts);
+T_all = matrix(n_pts, n_perfis);
+
+for (p_idx = 1:n_perfis) {
+    perfil_atual = perfis{p_idx};
+    ? "Simulando perfil: " + perfil_atual + "...";
+
+    for (i = 1:n_pts) {
+        L_curr = L_vec(i);
+        dx = L_curr / N_sub;
+
+        switchtolayout;
+        deleteall;
+
+        # Fundo de SiO2
+        addrect;
+        set("name", "sio2_bg");
+        set("material", "SiO2 (Glass) - Palik");
+        set("x min", -L_wg_io - 1.0e-6);
+        set("x max", L_curr + L_wg_io + 1.0e-6);
+        set("y min", -W_sim/2);
+        set("y max", W_sim/2);
+        set("z min", -H_sim/2);
+        set("z max", H_sim/2);
+        set("override mesh order from material database", 1);
+        set("mesh order", 3);
+
+        # Guia de entrada (W1)
+        addrect;
+        set("name", "wg_in");
+        set("material", "Si (Silicon) - Palik");
+        set("x min", -L_wg_io);
+        set("x max", 0);
+        set("y min", -W1/2);
+        set("y max", W1/2);
+        set("z min", -h_wg/2);
+        set("z max", h_wg/2);
+
+        # Secoes discretizadas do taper ao longo de x
+        for (k = 1:N_sub) {
+            u_mid = (k - 0.5) / N_sub;
+
+            if (perfil_atual == "linear") {
+                w_mid = W1 + dW * u_mid;
+            }
+            if (perfil_atual == "parabolico") {
+                w_mid = W1 + dW * (u_mid^2);
+            }
+            if (perfil_atual == "exponencial") {
+                w_mid = W1 * ((W2 / W1)^u_mid);
+            }
+            if (perfil_atual == "cosseno") {
+                w_mid = W1 + dW * 0.5 * (1 - cos(pi * u_mid));
+            }
+
+            x_min_k = (k - 1) * dx;
+            x_max_k = k * dx;
+
+            addrect;
+            set("name", "taper_sec_" + num2str(k));
+            set("material", "Si (Silicon) - Palik");
+            set("x min", x_min_k);
+            set("x max", x_max_k);
+            set("y min", -w_mid/2);
+            set("y max", w_mid/2);
+            set("z min", -h_wg/2);
+            set("z max", h_wg/2);
+        }
+
+        # Guia de saida (W2)
+        addrect;
+        set("name", "wg_out");
+        set("material", "Si (Silicon) - Palik");
+        set("x min", L_curr);
+        set("x max", L_curr + L_wg_io);
+        set("y min", -W2/2);
+        set("y max", W2/2);
+        set("z min", -h_wg/2);
+        set("z max", h_wg/2);
+
+        # Solver EME propagando em x (usando x e x span)
+        x_min_eme = -0.5e-6;
+        x_max_eme = L_curr + 0.5e-6;
+        x_span_eme = x_max_eme - x_min_eme;
+        x_mid_eme = 0.5 * (x_min_eme + x_max_eme);
+
+        addeme;
+        set("wavelength", lambda0);
+        set("x", x_mid_eme);
+        set("x span", x_span_eme);
+        set("y", 0);
+        set("y span", W_sim);
+        set("z", 0);
+        set("z span", H_sim);
+        set("number of cell groups", N_sub + 2);
+
+        # Portas de entrada e saida
+        addemeport;
+        set("name", "port_1");
+        set("port location", "left");
+        set("x", -0.25e-6);
+        set("y", 0);
+        set("y span", W_sim);
+        set("z", 0);
+        set("z span", H_sim);
+        set("mode selection", "fundamental TE mode");
+
+        addemeport;
+        set("name", "port_2");
+        set("port location", "right");
+        set("x", L_curr + 0.25e-6);
+        set("y", 0);
+        set("y span", W_sim);
+        set("z", 0);
+        set("z span", H_sim);
+        set("mode selection", "fundamental TE mode");
+
+        run;
+        emepropagate;
+        S = getemesweep("S");
+        T_all(i, p_idx) = abs(S.s21(1, 1))^2;
+    }
+}
+
+# --- Plot comparativo ---
+closeall;
+plot(L_vec*1e6, T_all*100, "Comprimento L (um)", "Transmissao TE0 -> TE0 (%)", "Perfis de Taper (0.5 -> 2.0 um)");
+legend("Linear", "Parabolico", "Exponencial", "Cosseno");
+setplot("y min", 80);
+setplot("y max", 100.5);
+
+save("../simulations/lab05_eme_05_20_perfis.lms");
+exportfigure("../images/taper_05_20_perfis.png");

@@ -1,0 +1,187 @@
+# Lab 5 - Parte B(iv): Varredura de Comprimento L (2 a 30 um) e Verificacao Cruzada
+# Etapa 1: Sweep continuo de L no MODE-EME (w_ponta = 100 nm e 150 nm)
+# Etapa 2: Validacao cruzada no MODE-varFDTD em L = 5, 10, 20, 30 um (w_ponta = 100 nm)
+
+newproject;
+clear;
+
+# --- Parametros fisicos e geometricos ---
+w0 = 0.45e-6;
+thick = 0.22e-6;
+lambda0 = 1.55e-6;
+n_clad = 1.444;
+
+L_ref = 20.0e-6;
+L_start = 2.0e-6;
+L_stop  = 30.0e-6;
+n_sweep = 29;        # 2, 3, 4, ..., 30 um
+
+w_cases = [100e-9, 150e-9];
+R_eme_dB = matrix(n_sweep, 2);
+
+# =========================================================================
+# ETAPA 1: Varredura de L no MODE-EME (1550 nm)
+# =========================================================================
+for (c_idx = 1:2) {
+    newproject;
+    wt = w_cases(c_idx);
+
+    addrect;
+    set("name", "wg_in");
+    set("x min", -2.0e-6); set("x max", 0);
+    set("y", 0); set("y span", w0);
+    set("z", 0); set("z span", thick);
+    set("material", "Si (Silicon) - Palik");
+
+    vtx = [0, 0.5*w0; L_ref, 0.5*wt; L_ref, -0.5*wt; 0, -0.5*w0];
+    addpoly;
+    set("name", "taper_invertido");
+    set("x", 0); set("y", 0); set("z", 0); set("z span", thick);
+    set("vertices", vtx);
+    set("material", "Si (Silicon) - Palik");
+
+    addeme;
+    set("index", n_clad);
+    set("wavelength", lambda0);
+    set("x min", -1.0e-6);
+    set("y", 0); set("y span", 8.0e-6);
+    set("y min bc", "PML");
+    set("y max bc", "PML");
+    set("z", 0); set("z span", 2.0e-6);
+    set("number of cell groups", 3);
+    set("group spans", [1.0e-6; L_ref; 2.0e-6]);
+    set("cells", [1; 50; 1]);
+    set("subcell method", [0; 1; 0]);
+    set("number of modes for all cell groups", 24);
+
+    setnamed("EME::Ports::port_1", "use full simulation span", 1);
+    setnamed("EME::Ports::port_1", "mode selection", "fundamental TE mode");
+    setnamed("EME::Ports::port_2", "use full simulation span", 1);
+    setnamed("EME::Ports::port_2", "mode selection", "fundamental mode");
+
+    select("EME::Ports::port_1");
+    shiftselect("EME::Ports::port_2");
+    updateportmodes;
+
+    save("../simulations/lab05_parte_b_iv_eme.lms");
+    run;
+
+    setemeanalysis("propagation sweep", 1);
+    setemeanalysis("parameter", "group span 2");
+    setemeanalysis("start", L_start);
+    setemeanalysis("stop", L_stop);
+    setemeanalysis("number of points", n_sweep);
+    emesweep("propagation sweep");
+
+    S = getemesweep("S");
+    L_vec = S.group_span_2;
+    R_vec = pinch(abs(S.s11)^2);
+    R_eme_dB(:, c_idx) = 10 * log10(R_vec + 1e-12);
+}
+
+# =========================================================================
+# ETAPA 2: Verificacao Cruzada no MODE-varFDTD (w_ponta = 100 nm)
+# =========================================================================
+L_val = [5.0e-6, 10.0e-6, 20.0e-6, 30.0e-6];
+n_val = length(L_val);
+R_var_val_dB = matrix(n_val, 1);
+R_eme_val_dB = matrix(n_val, 1);
+wt_val = 100e-9;
+
+for (k = 1:n_val) {
+    newproject;
+    Lv = L_val(k);
+
+    addrect;
+    set("name", "wg_in");
+    set("x min", -4.0e-6); set("x max", 0);
+    set("y", 0); set("y span", w0);
+    set("z", 0); set("z span", thick);
+    set("material", "Si (Silicon) - Palik");
+
+    vtx = [0, 0.5*w0; Lv, 0.5*wt_val; Lv, -0.5*wt_val; 0, -0.5*w0];
+    addpoly;
+    set("name", "taper_invertido");
+    set("x", 0); set("y", 0); set("z", 0); set("z span", thick);
+    set("vertices", vtx);
+    set("material", "Si (Silicon) - Palik");
+
+    addvarfdtd;
+    set("index", n_clad);
+    set("x min", -3.0e-6);
+    set("x max", Lv + 4.5e-6);
+    set("y", 0); set("y span", 10.0e-6);
+    set("z", 0); set("z span", 2.0e-6);
+    set("x0", -1.0e-6);
+    set("y0", 0);
+    set("simulation time", 3000e-15);
+    set("auto shutoff min", 1e-7);
+
+    addmesh;
+    set("name", "mesh_taper");
+    set("dx", 20e-9);
+    set("dy", 15e-9);
+    set("override z mesh", 0);
+    set("x min", -3.0e-6); set("x max", Lv + 1.0e-6);
+    set("y", 0); set("y span", 2.0e-6);
+    set("z", 0); set("z span", 0.5e-6);
+
+    addmodesource;
+    set("name", "source_te0");
+    set("injection axis", "x-axis");
+    set("direction", "Forward");
+    set("x", -1.5e-6);
+    set("y", 0); set("y span", 3.0e-6);
+    set("wavelength start", lambda0);
+    set("wavelength stop", lambda0);
+    set("mode selection", "fundamental mode");
+
+    setglobalmonitor("frequency points", 1);
+
+    adddftmonitor;
+    set("name", "R_monitor");
+    set("monitor type", "Linear Y");
+    set("x", -2.2e-6);
+    set("y", 0); set("y span", 3.0e-6);
+
+    addmodeexpansion;
+    set("name", "expansion_refl");
+    set("monitor type", "Linear Y");
+    set("x", -2.2e-6);
+    set("y", 0); set("y span", 3.0e-6);
+    set("mode selection", "fundamental mode");
+    setexpansion("refl", "R_monitor");
+
+    save("../simulations/lab05_parte_b_iv_varfdtd.lms");
+    run;
+
+    exp_res = getresult("expansion_refl", "expansion for refl");
+    R_te0 = abs(exp_res.T_backward);
+    R_var_val_dB(k) = 10 * log10(R_te0(1) + 1e-12);
+
+    idx_eme = find(L_vec, Lv);
+    R_eme_val_dB(k) = R_eme_dB(idx_eme, 1);
+}
+
+# --- Impressao da tabela de verificacao cruzada ---
+? "=== Parte B(iv): Verificacao Cruzada EME vs. varFDTD (w_ponta = 100 nm, 1550 nm) ===";
+? "L (um) | R_EME (dB) | R_varFDTD (dB) | Diferenca |EME - varFDTD| (dB)";
+for (k = 1:n_val) {
+    diff_dB = abs(R_eme_val_dB(k) - R_var_val_dB(k));
+    ? " " + num2str(L_val(k)*1e6, "%5.1f") + " |   " +
+      num2str(R_eme_val_dB(k), "%6.2f") + "   |     " +
+      num2str(R_var_val_dB(k), "%6.2f") + "     |            " +
+      num2str(diff_dB, "%5.2f");
+}
+
+idx_30_100 = find(R_eme_dB(:, 1) <= -30.0);
+if (idx_30_100(1) > 0) {
+    ? "L_min no EME para R <= -30 dB (w_ponta = 100 nm): " + num2str(L_vec(idx_30_100(1))*1e6, "%.1f") + " um";
+}
+
+closeall;
+plot(L_vec*1e6, R_eme_dB(:, 1), R_eme_dB(:, 2), "Comprimento do Taper L (um)", "Reflexao |S11|^2 (dB)", "Parte B(iv): Reflexao vs. Comprimento L (MODE-EME, 1550 nm)");
+legend("EME (w_ponta = 100 nm - DUV)", "EME (w_ponta = 150 nm)");
+setplot("y min", -50);
+setplot("y max", -10);
+exportfigure("../images/parte_b_iv_comprimento_EME.png");

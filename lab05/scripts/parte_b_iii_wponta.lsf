@@ -1,0 +1,176 @@
+# Lab 5 - Parte B(iii): Otimizacao da Largura da Ponta (w_ponta: 60 nm a 300 nm)
+# Mantem L = 20 um, varre w_ponta no varFDTD e compara com Fresnel (TE0) via FDE
+
+newproject;
+clear;
+
+# --- Parametros fisicos e geometricos ---
+w0 = 0.45e-6;
+L_taper = 20.0e-6;
+thick = 0.22e-6;
+L_wg_in = 4.0e-6;
+L_free = 4.5e-6;
+lambda0 = 1.55e-6;
+lambda_start = 1.50e-6;
+lambda_stop  = 1.60e-6;
+n_freq = 21;
+n_clad = 1.444;
+
+w_tips = [60, 80, 100, 120, 150, 180, 220, 260, 300] * 1e-9;
+n_w = length(w_tips);
+
+neff_tips = matrix(n_w, 1);
+R_fresnel_dB = matrix(n_w, 1);
+R_1550_dB = matrix(n_w, 1);
+R_max_banda_dB = matrix(n_w, 1);
+
+# =========================================================================
+# ETAPA 1: Indice efetivo TE0 na ponta e reflexao de Fresnel via FDE (1550 nm)
+# =========================================================================
+addrect;
+set("name", "wg_tip_fde");
+set("x", 0); set("x span", 2e-6);
+set("y", 0); set("y span", w_tips(1));
+set("z", 0); set("z span", thick);
+set("material", "Si (Silicon) - Palik");
+
+addfde;
+set("solver type", "2D X normal");
+set("index", n_clad);
+set("wavelength", lambda0);
+set("x", 0);
+set("y", 0); set("y span", 8.0e-6);
+set("z", 0); set("z span", 3.0e-6);
+set("mesh cells y", 200);
+set("mesh cells z", 100);
+set("number of trial modes", 6);
+
+for (i = 1:n_w) {
+    switchtolayout;
+    setnamed("wg_tip_fde", "y span", w_tips(i));
+    findmodes;
+
+    # Seleciona o modo fundamental TE (mesmo quando w < h = 220 nm)
+    neff_val = n_clad;
+    found = 0;
+    for (m = 1:6) {
+        if (found == 0) {
+            mname = "FDE::data::mode" + num2str(m);
+            if (havedata(mname, "neff")) {
+                te_frac = getdata(mname, "TE polarization fraction");
+                n_cand = real(getdata(mname, "neff"));
+                if ((te_frac > 0.5) & (n_cand > n_clad)) {
+                    neff_val = n_cand;
+                    found = 1;
+                }
+            }
+        }
+    }
+
+    neff_tips(i) = neff_val;
+    R_f = ((neff_val - n_clad) / (neff_val + n_clad))^2;
+    R_fresnel_dB(i) = 10 * log10(R_f + 1e-12);
+}
+
+# =========================================================================
+# ETAPA 2: Varredura de w_ponta no MODE-varFDTD (L = 20 um)
+# =========================================================================
+newproject;
+
+addrect;
+set("name", "wg_in");
+set("x min", -L_wg_in); set("x max", 0);
+set("y", 0); set("y span", w0);
+set("z", 0); set("z span", thick);
+set("material", "Si (Silicon) - Palik");
+
+vtx0 = [0, 0.5*w0; L_taper, 0.5*w_tips(1); L_taper, -0.5*w_tips(1); 0, -0.5*w0];
+addpoly;
+set("name", "taper_invertido");
+set("x", 0); set("y", 0); set("z", 0); set("z span", thick);
+set("vertices", vtx0);
+set("material", "Si (Silicon) - Palik");
+
+addvarfdtd;
+set("index", n_clad);
+set("x min", -3.0e-6);
+set("x max", L_taper + L_free);
+set("y", 0); set("y span", 10.0e-6);
+set("z", 0); set("z span", 2.0e-6);
+set("x0", -1.0e-6);
+set("y0", 0);
+set("simulation time", 2200e-15);
+set("auto shutoff min", 1e-7);
+
+addmesh;
+set("name", "mesh_taper");
+set("dx", 20e-9);
+set("dy", 15e-9);
+set("override z mesh", 0);
+set("x min", -3.0e-6); set("x max", L_taper + 1.0e-6);
+set("y", 0); set("y span", 2.0e-6);
+set("z", 0); set("z span", 0.5e-6);
+
+addmodesource;
+set("name", "source_te0");
+set("injection axis", "x-axis");
+set("direction", "Forward");
+set("x", -1.5e-6);
+set("y", 0); set("y span", 3.0e-6);
+set("wavelength start", lambda_start);
+set("wavelength stop", lambda_stop);
+set("mode selection", "fundamental mode");
+
+setglobalmonitor("frequency points", n_freq);
+
+adddftmonitor;
+set("name", "R_monitor");
+set("monitor type", "Linear Y");
+set("x", -2.2e-6);
+set("y", 0); set("y span", 3.0e-6);
+
+addmodeexpansion;
+set("name", "expansion_refl");
+set("monitor type", "Linear Y");
+set("x", -2.2e-6);
+set("y", 0); set("y span", 3.0e-6);
+set("mode selection", "fundamental mode");
+setexpansion("refl", "R_monitor");
+
+save("../simulations/lab05_parte_b_iii.lms");
+
+? "=== Parte B(iii): Varredura de Largura da Ponta (L = 20 um) ===";
+? "w_ponta (nm) | neff_TE0_ponta | R_Fresnel (dB) | R_varFDTD_1550 (dB) | R_max_BandaC (dB)";
+
+for (i = 1:n_w) {
+    switchtolayout;
+    wt = w_tips(i);
+    vtx = [0, 0.5*w0; L_taper, 0.5*wt; L_taper, -0.5*wt; 0, -0.5*w0];
+    setnamed("taper_invertido", "vertices", vtx);
+
+    run;
+
+    exp_res = getresult("expansion_refl", "expansion for refl");
+    lam = exp_res.lambda;
+    R_te0 = abs(exp_res.T_backward);
+    R_dB = 10 * log10(R_te0);
+
+    idx_1550 = find(lam, 1.55e-6);
+    R_1550_dB(i) = R_dB(idx_1550);
+    R_max_banda_dB(i) = max(R_dB);
+
+    ? "   " + num2str(wt*1e9, "%6.1f") + "    |     " +
+      num2str(neff_tips(i), "%.4f") + "     |     " +
+      num2str(R_fresnel_dB(i), "%6.2f") + "     |       " +
+      num2str(R_1550_dB(i), "%6.2f") + "        |      " +
+      num2str(R_max_banda_dB(i), "%6.2f");
+}
+
+save;
+
+closeall;
+plot(w_tips*1e9, R_1550_dB, R_max_banda_dB, R_fresnel_dB, "Largura da Ponta w_ponta (nm)", "Reflexao (dB)", "Parte B(iii): Reflexao vs. Largura da Ponta (L = 20 um)");
+legend("varFDTD (1550 nm)", "varFDTD (Pior caso Banda C)", "Fresnel na ponta (FDE TE0)");
+setplot("y min", -65);
+setplot("y max", -10);
+exportfigure("../images/parte_b_iii_wponta_R.png");

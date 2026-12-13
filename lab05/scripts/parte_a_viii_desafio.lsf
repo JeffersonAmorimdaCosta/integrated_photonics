@@ -1,0 +1,182 @@
+# Lab 5 - Parte (a) viii: Desafio - Taper de 0,5 um para 12,0 um
+# Compara os perfis Linear e Adiabatico (alfa = 1) e confronta com Fu et al. (2014)
+
+newproject;
+clear;
+
+# --- Parametros fisicos e geometricos ---
+w1 = 0.5e-6;
+w2 = 12.0e-6;
+thick = 0.22e-6;
+L_ref = 150.0e-6;    # Comprimento base antes do propagation sweep
+L_port = 2.0e-6;
+lambda0 = 1.55e-6;
+
+# =========================================================================
+# ETAPA 1: Curva neff(W) via FDE de 0,5 um ate 12,0 um (dominio completo)
+# =========================================================================
+n_w = 45;
+u_fde = linspace(0, 1, n_w);
+W_fde = w1 + (w2 - w1) * (u_fde^1.5);
+neff_fde = matrix(n_w, 1);
+
+addrect;
+set("name", "wg_fde");
+set("x", 0); set("x span", 2e-6);
+set("y", 0); set("y span", w1);
+set("z", 0); set("z span", thick);
+set("material", "Si (Silicon) - Palik");
+
+addfde;
+set("solver type", "2D X normal");
+set("index", 1.444);
+set("wavelength", lambda0);
+set("x", 0);
+set("y", 0); set("y span", 16.0e-6);
+set("z", 0); set("z span", 2.0e-6);
+set("mesh cells y", 280);
+set("mesh cells z", 80);
+
+for (i = 1:n_w) {
+    switchtolayout;
+    setnamed("wg_fde", "y span", W_fde(i));
+    findmodes;
+    neff_fde(i) = real(getdata("FDE::data::mode1", "neff"));
+}
+
+# Integracao numerica da Eq. (1) com alfa = 1.0
+n_pts_poly = 251;
+W_grid = linspace(w1, w2, n_pts_poly);
+neff_grid = interp(neff_fde, W_fde, W_grid);
+
+z_adiab = matrix(n_pts_poly, 1);
+z_adiab(1) = 0;
+alfa_ref = 1.0;
+
+for (k = 2:n_pts_poly) {
+    theta_1 = alfa_ref * lambda0 / (2 * W_grid(k-1) * neff_grid(k-1));
+    theta_2 = alfa_ref * lambda0 / (2 * W_grid(k)   * neff_grid(k));
+    inv_slope_1 = 1 / (2 * tan(theta_1));
+    inv_slope_2 = 1 / (2 * tan(theta_2));
+    z_adiab(k) = z_adiab(k-1) + 0.5 * (inv_slope_1 + inv_slope_2) * (W_grid(k) - W_grid(k-1));
+}
+L_adiab_natural = z_adiab(n_pts_poly);
+? "Comprimento integrado do perfil adiabatico (alfa = 1,0): " + num2str(L_adiab_natural*1e6, "%.2f") + " um";
+
+# =========================================================================
+# ETAPA 2: Simulacao EME (Linear vs. Adiabatico, sweep de 10 a 350 um)
+# =========================================================================
+u = linspace(0, 1, n_pts_poly);
+L_start = 10.0e-6;
+L_stop  = 350.0e-6;
+n_sweep = 69;        # Passo de 5 um: 10, 15, 20, ..., 350 um
+
+T_desafio = matrix(n_sweep, 2);
+perfis = {"Linear", "Adiabatico (alfa = 1,0)"};
+
+for (p = 1:2) {
+    switchtolayout;
+    deleteall;
+
+    if (p == 1) {
+        x_u = u * L_ref;
+        W_u = w1 + (w2 - w1) * u;
+    }
+    if (p == 2) {
+        x_u = (z_adiab / L_adiab_natural) * L_ref;
+        W_u = W_grid;
+    }
+
+    addrect;
+    set("name", "wg_in");
+    set("x min", -L_port); set("x max", 0);
+    set("y", 0); set("y span", w1);
+    set("z", 0); set("z span", thick);
+    set("material", "Si (Silicon) - Palik");
+
+    addrect;
+    set("name", "wg_out");
+    set("x min", L_ref); set("x max", L_ref + L_port);
+    set("y", 0); set("y span", w2);
+    set("z", 0); set("z span", thick);
+    set("material", "Si (Silicon) - Palik");
+
+    vtx = matrix(2 * n_pts_poly, 2);
+    for (k = 1:n_pts_poly) {
+        vtx(k, 1) = x_u(k);
+        vtx(k, 2) = 0.5 * W_u(k);
+        vtx(2*n_pts_poly - k + 1, 1) = x_u(k);
+        vtx(2*n_pts_poly - k + 1, 2) = -0.5 * W_u(k);
+    }
+
+    addpoly;
+    set("name", "taper_body");
+    set("x", 0); set("y", 0); set("z", 0); set("z span", thick);
+    set("vertices", vtx);
+    set("material", "Si (Silicon) - Palik");
+
+    addeme;
+    set("index", 1.444);
+    set("wavelength", lambda0);
+    set("x min", -1.0e-6);
+    set("y", 0); set("y span", 16.0e-6);
+    set("z", 0); set("z span", 2.0e-6);
+    set("number of cell groups", 3);
+    set("group spans", [1.0e-6; L_ref; 1.0e-6]);
+    set("cells", [1; 60; 1]);
+    set("subcell method", [0; 1; 0]);
+    set("number of modes for all cell groups", 42);
+
+    setnamed("EME::Ports::port_1", "use full simulation span", 1);
+    setnamed("EME::Ports::port_1", "mode selection", "fundamental TE mode");
+    setnamed("EME::Ports::port_2", "use full simulation span", 1);
+    setnamed("EME::Ports::port_2", "mode selection", "fundamental TE mode");
+
+    select("EME::Ports::port_1");
+    shiftselect("EME::Ports::port_2");
+    updateportmodes;
+
+    if (p == 1) {
+        save("../simulations/lab05_parte_a_viii.lms");
+    } else {
+        save;
+    }
+
+    run;
+
+    setemeanalysis("propagation sweep", 1);
+    setemeanalysis("parameter", "group span 2");
+    setemeanalysis("start", L_start);
+    setemeanalysis("stop", L_stop);
+    setemeanalysis("number of points", n_sweep);
+    emesweep("propagation sweep");
+
+    S = getemesweep("S");
+    L_vec = S.group_span_2;
+    T_vec = pinch(abs(S.s21)^2);
+    T_desafio(:, p) = T_vec * 100;
+
+    # Indice de L = 120 um: (120 - 10)/5 + 1 = 23
+    T_120 = T_vec(23) * 100;
+    T_max = max(T_vec) * 100;
+
+    idx_98 = find(T_vec >= 0.98);
+    if (idx_98(1) > 0) {
+        ? perfis{p} + ": L_min (T >= 98%) = " + num2str(L_vec(idx_98(1))*1e6, "%.1f") +
+          " um | T(L = 120 um) = " + num2str(T_120, "%.2f") +
+          "% | T_max = " + num2str(T_max, "%.2f") + "%";
+    } else {
+        ? perfis{p} + ": Pico T_max = " + num2str(T_max, "%.2f") +
+          "% (nao atingiu 98% ate " + num2str(L_stop*1e6, "%.1f") +
+          " um) | T(L = 120 um) = " + num2str(T_120, "%.2f") + "%";
+    }
+}
+
+save;
+
+closeall;
+plot(L_vec*1e6, T_desafio, "Comprimento do Taper L (um)", "Transmissao TE0 -> TE0 (%)", "Parte A(viii): Desafio 0,5 -> 12,0 um (Linear vs. Adiabatico)");
+legend("Linear", "Adiabatico (alfa = 1,0)");
+setplot("y min", 50);
+setplot("y max", 101);
+exportfigure("../images/parte_a_viii_desafio_12um.png");

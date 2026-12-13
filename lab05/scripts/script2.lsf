@@ -1,0 +1,41 @@
+# Perfis de campo dos modos quasi-TE nas portas: W = 0,5 um e W = 2,0 um
+W_portas = [0.5e-6, 2.0e-6];
+
+for (k = 1:length(W_portas)) {
+    switchtolayout;
+    setnamed("core", "x span", W_portas(k));
+    setnamed("FDE", "number of trial modes", 15);
+    findmodes;
+    
+    ? "=== Largura W = " + num2str(W_portas(k)*1e6) + " um ===";
+    
+    te_idx = 0;
+    for (m = 1:15) {
+        mname = "mode" + num2str(m);
+        if (havedata(mname)) {
+            te_frac = getdata(mname, "TE polarization fraction");
+            neff_val = real(getdata(mname, "neff"));
+            
+            # Filtra modos quasi-TE guiados (neff maior que o índice da SiO2)
+            if (te_frac > 0.5 and neff_val > 1.444) {
+                ? "TE" + num2str(te_idx) + " (mode" + num2str(m) + ") | neff = " + num2str(neff_val) + " | TE% = " + num2str(te_frac*100);
+                
+                # Plota e salva os perfis de TE0, TE1 e TE2 em lab05/images/
+                if (te_idx < 3) {
+                    x = getdata(mname, "x") * 1e6;
+                    y = getdata(mname, "y") * 1e6;
+                    E2 = pinch(getelectric(mname));
+                    
+                    titulo = "W = " + num2str(W_portas(k)*1e6) + " um | TE" + num2str(te_idx) + " (neff = " + num2str(neff_val) + ")";
+                    image(x, y, E2, "x (um)", "y (um)", titulo);
+                    setplot("x min", -1.5); setplot("x max", 1.5);
+                    setplot("y min", -0.8); setplot("y max", 0.8);
+                    
+                    arquivo = "../images/perfil_W" + num2str(W_portas(k)*1e9) + "nm_TE" + num2str(te_idx) + ".png";
+                    exportfigure(arquivo);
+                }
+                te_idx = te_idx + 1;
+            }
+        }
+    }
+}

@@ -1,0 +1,28 @@
+switchtolayout;
+deleteall;
+
+# 1. Núcleo de Silício (W = 0,5 um, h = 220 nm)
+addrect;
+set("name", "core");
+set("material", "Si (Silicon) - Palik");
+set("x", 0); set("x span", 0.5e-6);
+set("y", 0); set("y span", 0.22e-6);
+set("z", 0); set("z span", 2e-6);
+
+# 2. Região do Solver FDE (fundo em SiO2, lambda = 1550 nm)
+addfde;
+set("solver type", "2D Z normal");
+set("background material", "SiO2 (Glass) - Palik");
+set("x", 0); set("x span", 6e-6);
+set("y", 0); set("y span", 3e-6);
+set("wavelength", 1.55e-6);
+set("number of trial modes", 10);
+set("use max index", 1);
+
+# 3. Malha refinada (10 nm) cobrindo até W = 3 um
+addmesh;
+set("name", "mesh_core");
+set("x", 0); set("x span", 3.4e-6);
+set("y", 0); set("y span", 0.4e-6);
+set("dx", 10e-9);
+set("dy", 10e-9);

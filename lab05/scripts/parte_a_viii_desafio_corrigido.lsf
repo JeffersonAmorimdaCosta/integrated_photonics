@@ -1,0 +1,415 @@
+# ============================================================
+# Lab 05 - Parte A(viii): Desafio - Taper de 0,5 um para 12 um
+# Comparacao entre perfis linear e adiabatico (alfa = 1)
+#
+# Ajustes desta versao:
+# - Curva neff(W) calculada por FDE com mais pontos;
+# - Maior numero de modos no EME (80);
+# - Malha transversal do EME explicitada;
+# - CVCS mantido no grupo do taper;
+# - Varredura de convergencia em numero de modos (40 a 80);
+# - Varredura de comprimento com passo de 2,5 um;
+# - Comprimento de 98% estimado por interpolacao entre pontos;
+# - Graficos exportados para ../images.
+# ============================================================
+
+newproject;
+clear;
+
+# ============================================================
+# 1. PARAMETROS FISICOS E GEOMETRICOS
+# ============================================================
+
+w1 = 0.5e-6;          # largura estreita [m]
+w2 = 12.0e-6;         # largura larga [m]
+thick = 0.22e-6;      # espessura do silicio [m]
+lambda0 = 1.55e-6;    # comprimento de onda [m]
+
+L_ref = 150.0e-6;     # comprimento geometrico de referencia do taper
+L_port = 2.0e-6;      # comprimento dos guias retos [m]
+
+n_w = 61;             # numero de larguras na varredura FDE
+n_pts_poly = 501;     # numero de vertices usados no perfil
+
+# Configuracao EME
+n_modes_eme = 80;     # aumentado em relacao aos 42 modos originais
+n_cells_taper = 60;   # numero de celulas no grupo do taper
+mesh_y_eme = 320;     # celulas transversais em y
+mesh_z_eme = 100;     # celulas transversais em z
+
+# Varredura de comprimento
+L_start = 10.0e-6;
+L_stop = 400.0e-6;
+n_sweep = 157;        # passo de 2,5 um
+
+# Varredura de convergencia modal
+mode_start = 40;
+mode_interval = 10;
+n_mode_points = 5;    # 40, 50, 60, 70 e 80 modos
+
+# ============================================================
+# 2. CURVA neff(W) PELO SOLVER FDE
+# ============================================================
+
+u_fde = linspace(0, 1, n_w);
+
+# Mais pontos na regiao estreita, onde neff varia mais rapidamente.
+W_fde = w1 + (w2 - w1) * (u_fde^1.5);
+neff_fde = matrix(n_w, 1);
+
+addrect;
+set("name", "wg_fde");
+set("x", 0);
+set("x span", 2.0e-6);
+set("y", 0);
+set("y span", w1);
+set("z", 0);
+set("z span", thick);
+set("material", "Si (Silicon) - Palik");
+
+addfde;
+set("solver type", "2D X normal");
+set("index", 1.444);
+set("wavelength", lambda0);
+set("x", 0);
+set("y", 0);
+set("y span", 16.0e-6);
+set("z", 0);
+set("z span", 2.0e-6);
+set("mesh cells y", 400);
+set("mesh cells z", 100);
+
+for (i = 1:n_w) {
+    switchtolayout;
+    setnamed("wg_fde", "y span", W_fde(i));
+
+    findmodes;
+
+    # mode1 corresponde ao modo guiado fundamental de maior neff.
+    neff_fde(i) = real(getdata("FDE::data::mode1", "neff"));
+}
+
+# ============================================================
+# 3. INTEGRACAO DO PERFIL ADIABATICO (MILTON-BURNS)
+# ============================================================
+
+W_grid = linspace(w1, w2, n_pts_poly);
+neff_grid = interp(neff_fde, W_fde, W_grid);
+
+z_adiab = matrix(n_pts_poly, 1);
+z_adiab(1) = 0;
+
+alfa_ref = 1.0;
+
+for (k = 2:n_pts_poly) {
+
+    # Meio-angulo local: theta = alfa*lambda0/(2*W*neff)
+    theta_1 = alfa_ref * lambda0 / (2 * W_grid(k-1) * neff_grid(k-1));
+    theta_2 = alfa_ref * lambda0 / (2 * W_grid(k)   * neff_grid(k));
+
+    # dz/dW = 1/[2*tan(theta)]
+    inv_slope_1 = 1 / (2 * tan(theta_1));
+    inv_slope_2 = 1 / (2 * tan(theta_2));
+
+    # Integracao pelo metodo do trapezio
+    dW = W_grid(k) - W_grid(k-1);
+    z_adiab(k) = z_adiab(k-1) + 0.5 * (inv_slope_1 + inv_slope_2) * dW;
+}
+
+L_adiab_natural = z_adiab(n_pts_poly);
+
+? "Comprimento integrado do perfil adiabatico (alfa = 1,0): " +
+  num2str(L_adiab_natural*1e6, "%.2f") + " um";
+
+# Coordenadas normalizadas do perfil adiabatico.
+u_adiab = z_adiab / L_adiab_natural;
+
+# ============================================================
+# 4. ARRAYS PARA ARMAZENAR OS RESULTADOS
+# ============================================================
+
+u = linspace(0, 1, n_pts_poly);
+
+T_desafio = matrix(n_sweep, 2);
+T_modes = matrix(n_mode_points, 2);
+modes_conv = matrix(n_mode_points, 1);
+
+perfis = {"Linear", "Adiabatico (alfa = 1,0)"};
+
+# ============================================================
+# 5. SIMULACOES EME: PERFIL LINEAR E ADIABATICO
+# ============================================================
+
+for (p = 1:2) {
+
+    switchtolayout;
+    deleteall;
+
+    # --------------------------------------------------------
+    # 5.1 Define o perfil geometrico normalizado
+    # --------------------------------------------------------
+
+    if (p == 1) {
+
+        # Perfil linear: W(u) = W0 + (W1-W0)*u
+        x_u = u * L_ref;
+        W_u = w1 + (w2 - w1) * u;
+
+    } else {
+
+        # Perfil adiabatico: preserva W(u) e varia somente L.
+        x_u = u_adiab * L_ref;
+        W_u = W_grid;
+
+    }
+
+    # --------------------------------------------------------
+    # 5.2 Guias retos de entrada e saida
+    # --------------------------------------------------------
+
+    addrect;
+    set("name", "wg_in");
+    set("x min", -L_port);
+    set("x max", 0);
+    set("y", 0);
+    set("y span", w1);
+    set("z", 0);
+    set("z span", thick);
+    set("material", "Si (Silicon) - Palik");
+
+    addrect;
+    set("name", "wg_out");
+    set("x min", L_ref);
+    set("x max", L_ref + L_port);
+    set("y", 0);
+    set("y span", w2);
+    set("z", 0);
+    set("z span", thick);
+    set("material", "Si (Silicon) - Palik");
+
+    # --------------------------------------------------------
+    # 5.3 Poligono do taper
+    # --------------------------------------------------------
+
+    # Primeiro percorre a borda superior da esquerda para direita.
+    # Depois percorre a borda inferior da direita para esquerda.
+    vtx = matrix(2*n_pts_poly, 2);
+
+    for (k = 1:n_pts_poly) {
+
+        vtx(k, 1) = x_u(k);
+        vtx(k, 2) = 0.5 * W_u(k);
+
+        vtx(2*n_pts_poly-k+1, 1) = x_u(k);
+        vtx(2*n_pts_poly-k+1, 2) = -0.5 * W_u(k);
+    }
+
+    addpoly;
+    set("name", "taper_body");
+    set("x", 0);
+    set("y", 0);
+    set("z", 0);
+    set("z span", thick);
+    set("vertices", vtx);
+    set("material", "Si (Silicon) - Palik");
+
+    # --------------------------------------------------------
+    # 5.4 Solver EME
+    # --------------------------------------------------------
+
+    addeme;
+    set("index", 1.444);
+    set("wavelength", lambda0);
+
+    # Regiao EME: guia de entrada + taper + guia de saida.
+    set("x min", -1.0e-6);
+    set("y", 0);
+    set("y span", 16.0e-6);
+    set("z", 0);
+    set("z span", 2.0e-6);
+
+    # Tres grupos: entrada, taper e saida.
+    set("number of cell groups", 3);
+    set("group spans", [1.0e-6; L_ref; 1.0e-6]);
+    set("cells", [1; n_cells_taper; 1]);
+
+    # CVCS no grupo 2 (taper).
+    set("subcell method", [0; 1; 0]);
+
+    # Maior base modal para a porta larga multimodo.
+    set("number of modes for all cell groups", n_modes_eme);
+
+    # Malha transversal do EME.
+    set("mesh cells y", mesh_y_eme);
+    set("mesh cells z", mesh_z_eme);
+
+    # Portas: modo fundamental TE em ambas as extremidades.
+    setnamed("EME::Ports::port_1", "use full simulation span", 1);
+    setnamed("EME::Ports::port_1", "mode selection", "fundamental TE mode");
+
+    setnamed("EME::Ports::port_2", "use full simulation span", 1);
+    setnamed("EME::Ports::port_2", "mode selection", "fundamental TE mode");
+
+    select("EME::Ports::port_1");
+    shiftselect("EME::Ports::port_2");
+    updateportmodes;
+
+    # Salva um projeto independente para cada perfil.
+    if (p == 1) {
+        save("../simulations/lab05_parte_a_viii_linear.lms");
+    } else {
+        save("../simulations/lab05_parte_a_viii_adiabatico.lms");
+    }
+
+    # Calcula os modos das celulas EME.
+    run;
+
+    # --------------------------------------------------------
+    # 5.5 Convergencia em numero de modos
+    # --------------------------------------------------------
+
+    # Testa 40, 50, 60, 70 e 80 modos no comprimento-base L_ref.
+    setemeanalysis("mode convergence sweep", 1);
+    setemeanalysis("start mode", mode_start);
+    setemeanalysis("mode interval", mode_interval);
+
+    emesweep("mode convergence sweep");
+
+    S_mode = getemesweep("S_mode_convergence_sweep");
+
+    modes_conv = S_mode.modes;
+    T_mode_vec = pinch(abs(S_mode.s21)^2) * 100;
+
+    T_modes(:, p) = T_mode_vec;
+
+    # --------------------------------------------------------
+    # 5.6 Varredura de comprimento do taper
+    # --------------------------------------------------------
+
+    setemeanalysis("propagation sweep", 1);
+    setemeanalysis("parameter", "group span 2");
+    setemeanalysis("start", L_start);
+    setemeanalysis("stop", L_stop);
+    setemeanalysis("number of points", n_sweep);
+
+    emesweep("propagation sweep");
+
+    S = getemesweep("S");
+
+    L_vec = S.group_span_2;
+    T_vec = pinch(abs(S.s21)^2) * 100;
+
+    T_desafio(:, p) = T_vec;
+
+    # --------------------------------------------------------
+    # 5.7 Extracao dos resultados
+    # --------------------------------------------------------
+
+    # O comprimento de 120 um esta incluido na varredura.
+    idx_120 = find(abs(L_vec - 120.0e-6) < 1.0e-12);
+    T_120 = T_vec(idx_120(1));
+
+    T_max = max(T_vec);
+
+    # Primeiro ponto que alcanca 98%.
+    idx_98 = find(T_vec >= 98.0);
+
+    if (length(idx_98) > 0) {
+
+        j = idx_98(1);
+
+        # Interpola entre os dois pontos que cercam 98%.
+        if (j == 1) {
+
+            L_min_98 = L_vec(1);
+
+        } else {
+
+            L_a = L_vec(j-1);
+            L_b = L_vec(j);
+            T_a = T_vec(j-1);
+            T_b = T_vec(j);
+
+            if (abs(T_b - T_a) > 1.0e-12) {
+                L_min_98 = L_a + (98.0 - T_a) * (L_b - L_a) / (T_b - T_a);
+            } else {
+                L_min_98 = L_b;
+            }
+        }
+
+        ? perfis{p} + ": L para T >= 98% = " +
+          num2str(L_min_98*1e6, "%.2f") + " um | T(120 um) = " +
+          num2str(T_120, "%.2f") + "% | T_max = " +
+          num2str(T_max, "%.2f") + "%";
+
+    } else {
+
+        ? perfis{p} + ": nao atingiu 98% ate " +
+          num2str(L_stop*1e6, "%.1f") + " um | T(120 um) = " +
+          num2str(T_120, "%.2f") + "% | T_max = " +
+          num2str(T_max, "%.2f") + "%";
+    }
+}
+
+# ============================================================
+# 6. GRAFICO: TRANSMISSAO EM FUNCAO DO COMPRIMENTO
+# ============================================================
+
+closeall;
+
+plot(L_vec*1e6, T_desafio,
+     "Comprimento do taper L (um)",
+     "Transmissao TE0 -> TE0 (%)",
+     "Parte A(viii): taper 0,5 -> 12 um");
+
+legend("Linear", "Adiabatico (alfa = 1,0)");
+setplot("y min", 50);
+setplot("y max", 101);
+
+exportfigure("../images/parte_a_viii_desafio_12um_transmissao.png");
+
+# ============================================================
+# 7. GRAFICO: COMPARACAO DOS PERFIS GEOMETRICOS
+# ============================================================
+
+W_linear_plot = w1 + (w2 - w1) * u;
+
+# Interpola o perfil adiabatico para os mesmos valores de u.
+W_adiab_plot = interp(W_grid, u_adiab, u);
+
+W_profiles = matrix(n_pts_poly, 2);
+
+for (k = 1:n_pts_poly) {
+    W_profiles(k, 1) = W_linear_plot(k) * 1e6;
+    W_profiles(k, 2) = W_adiab_plot(k) * 1e6;
+}
+
+plot(u, W_profiles,
+     "Coordenada normalizada u = z/L",
+     "Largura W (um)",
+     "Parte A(viii): perfis do taper");
+
+legend("Linear", "Adiabatico (alfa = 1,0)");
+
+exportfigure("../images/parte_a_viii_desafio_12um_perfis.png");
+
+# ============================================================
+# 8. GRAFICO: CONVERGENCIA EM NUMERO DE MODOS
+# ============================================================
+
+plot(modes_conv, T_modes,
+     "Numero de modos EME",
+     "Transmissao TE0 -> TE0 (%)",
+     "Convergencia modal em L = 150 um");
+
+legend("Linear", "Adiabatico (alfa = 1,0)");
+setplot("y min", 0);
+setplot("y max", 101);
+
+exportfigure("../images/parte_a_viii_desafio_12um_convergencia.png");
+
+? "------------------------------------------------------------";
+? "Simulacoes concluidas.";
+? "Graficos salvos em ../images/";
+? "Projetos salvos em ../simulations/";
+? "Verifique o grafico de convergencia modal antes de aceitar os valores finais.";

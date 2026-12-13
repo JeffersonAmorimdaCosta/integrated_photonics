@@ -1,0 +1,189 @@
+# Lab 5 - Parte B(v): Guia Vizinho Perpendicular (Pior Caso - Keep-Out Zone SiEPIC)
+# Acrescenta guia de 450 nm perpendicular ao terminador, a 1 um da ponta
+# Avalia w_ponta = 150 nm (referencia) e w_ponta = 80 nm (otimizado)
+
+newproject;
+clear;
+
+# --- Parametros fisicos e geometricos ---
+w0 = 0.45e-6;
+w_viz = 0.45e-6;
+L_taper = 20.0e-6;
+gap_viz = 1.0e-6;          # Distancia entre a ponta (x = L_taper) e a borda do guia vizinho
+thick = 0.22e-6;
+L_wg_in = 4.0e-6;
+L_free_after = 3.5e-6;
+lambda0 = 1.55e-6;
+lambda_start = 1.50e-6;
+lambda_stop  = 1.60e-6;
+n_freq = 21;
+n_clad = 1.444;
+
+w_tips = [150e-9, 80e-9];
+R_te0_mat = matrix(n_freq, 2);
+P_viz_branch_mat = matrix(n_freq, 2);
+P_viz_total_mat  = matrix(n_freq, 2);
+
+for (c_idx = 1:2) {
+    newproject;
+    wt = w_tips(c_idx);
+
+    # 1. Guia de entrada (450 nm)
+    addrect;
+    set("name", "wg_in");
+    set("x min", -L_wg_in); set("x max", 0);
+    set("y", 0); set("y span", w0);
+    set("z", 0); set("z span", thick);
+    set("material", "Si (Silicon) - Palik");
+
+    # 2. Taper invertido (450 nm -> wt)
+    vtx = [0, 0.5*w0; L_taper, 0.5*wt; L_taper, -0.5*wt; 0, -0.5*w0];
+    addpoly;
+    set("name", "taper_invertido");
+    set("x", 0); set("y", 0); set("z", 0); set("z span", thick);
+    set("vertices", vtx);
+    set("material", "Si (Silicon) - Palik");
+
+    # 3. Guia vizinho perpendicular (450 nm, borda a 1 um da ponta)
+    x_viz_min = L_taper + gap_viz;
+    x_viz_max = x_viz_min + w_viz;
+    x_viz_center = 0.5 * (x_viz_min + x_viz_max);
+
+    addrect;
+    set("name", "wg_vizinho_perp");
+    set("x min", x_viz_min); set("x max", x_viz_max);
+    set("y", 0); set("y span", 14.0e-6);
+    set("z", 0); set("z span", thick);
+    set("material", "Si (Silicon) - Palik");
+
+    # 4. Regiao varFDTD
+    addvarfdtd;
+    set("index", n_clad);
+    set("x min", -3.0e-6);
+    set("x max", x_viz_max + L_free_after);
+    set("y", 0); set("y span", 11.0e-6);
+    set("z", 0); set("z span", 2.0e-6);
+    set("x0", -1.0e-6);
+    set("y0", 0);
+    set("simulation time", 3000e-15);
+    set("auto shutoff min", 1e-7);
+
+    # 5. Malha refinada sobre taper e guia vizinho
+    addmesh;
+    set("name", "mesh_dispositivo");
+    set("dx", 20e-9);
+    set("dy", 15e-9);
+    set("override z mesh", 0);
+    set("x min", -3.0e-6); set("x max", x_viz_max + 0.5e-6);
+    set("y", 0); set("y span", 8.0e-6);
+    set("z", 0); set("z span", 0.5e-6);
+
+    # 6. Fonte modal TE0
+    addmodesource;
+    set("name", "source_te0");
+    set("injection axis", "x-axis");
+    set("direction", "Forward");
+    set("x", -1.5e-6);
+    set("y", 0); set("y span", 3.0e-6);
+    set("wavelength start", lambda_start);
+    set("wavelength stop", lambda_stop);
+    set("mode selection", "fundamental mode");
+
+    setglobalmonitor("frequency points", n_freq);
+
+    # 7. Monitor de reflexao atras da fonte
+    adddftmonitor;
+    set("name", "R_monitor");
+    set("monitor type", "Linear Y");
+    set("x", -2.2e-6);
+    set("y", 0); set("y span", 3.0e-6);
+
+    addmodeexpansion;
+    set("name", "expansion_refl");
+    set("monitor type", "Linear Y");
+    set("x", -2.2e-6);
+    set("y", 0); set("y span", 3.0e-6);
+    set("mode selection", "fundamental mode");
+    setexpansion("refl", "R_monitor");
+
+    # 8. Monitor de potencia e expansao modal no guia vizinho (ramo +y, em y = 3.2 um)
+    adddftmonitor;
+    set("name", "T_viz_monitor");
+    set("monitor type", "Linear X");
+    set("x", x_viz_center);
+    set("x span", 2.5e-6);
+    set("y", 3.2e-6);
+
+    addmodeexpansion;
+    set("name", "expansion_viz");
+    set("monitor type", "Linear X");
+    set("x", x_viz_center);
+    set("x span", 2.5e-6);
+    set("y", 3.2e-6);
+    set("mode selection", "fundamental mode");
+    setexpansion("coupled_plus_y", "T_viz_monitor");
+
+    # 9. Perfil de campo 2D em 1550 nm
+    adddftmonitor;
+    set("name", "field_xy");
+    set("monitor type", "2D Z-normal");
+    set("spatial interpolation", "specified position");
+    set("x min", -2.5e-6); set("x max", x_viz_max + 2.5e-6);
+    set("y", 0); set("y span", 8.0e-6);
+    set("z", 0);
+    set("override global monitor settings", 1);
+    set("frequency points", 1);
+
+    if (c_idx == 1) {
+        save("../simulations/lab05_parte_b_v_150nm.lms");
+    } else {
+        save("../simulations/lab05_parte_b_v_80nm.lms");
+    }
+
+    run;
+
+    # Extracao da reflexao
+    exp_r = getresult("expansion_refl", "expansion for refl");
+    lam = exp_r.lambda;
+    R_te0 = abs(exp_r.T_backward);
+    R_te0_mat(:, c_idx) = 10 * log10(R_te0 + 1e-12);
+
+    # Extracao da potencia acoplada ao modo TE0 do guia vizinho
+    exp_v = getresult("expansion_viz", "expansion for coupled_plus_y");
+    P_plus_y = abs(exp_v.T_forward);
+    P_viz_branch_mat(:, c_idx) = 10 * log10(P_plus_y + 1e-12);
+    P_viz_total_mat(:, c_idx)  = 10 * log10(2.0 * P_plus_y + 1e-12);
+
+    # Salva mapa de campo do caso de referencia (w_ponta = 150 nm)
+    if (c_idx == 1) {
+        E2 = pinch(getelectric("field_xy"));
+        x_f = getdata("field_xy", "x");
+        y_f = getdata("field_xy", "y");
+        closeall;
+        image(x_f*1e6, y_f*1e6, log10(E2 + 1e-12), "x (um)", "y (um)", "Parte B(v): Campo log10(|E|^2) com Guia Vizinho a 1 um (1550 nm)");
+        exportfigure("../images/parte_b_v_campo_vizinho.png");
+    }
+}
+
+idx_1550 = find(lam, 1.55e-6);
+
+? "=== Parte B(v): Guia Vizinho Perpendicular a 1 um da Ponta (L = 20 um) ===";
+? "Caso 1: w_ponta = 150 nm (Referencia)";
+? "  R_modal (1550 nm) = " + num2str(R_te0_mat(idx_1550, 1), "%.2f") + " dB | Pior caso Banda C = " + num2str(max(R_te0_mat(:, 1)), "%.2f") + " dB";
+? "  Acoplamento guia vizinho (+y, 1550 nm) = " + num2str(P_viz_branch_mat(idx_1550, 1), "%.2f") + " dB | Total (+y e -y) = " + num2str(P_viz_total_mat(idx_1550, 1), "%.2f") + " dB";
+? "  Pior caso acoplamento total Banda C = " + num2str(max(P_viz_total_mat(:, 1)), "%.2f") + " dB";
+
+? "Caso 2: w_ponta = 80 nm (Otimizado)";
+? "  R_modal (1550 nm) = " + num2str(R_te0_mat(idx_1550, 2), "%.2f") + " dB | Pior caso Banda C = " + num2str(max(R_te0_mat(:, 2)), "%.2f") + " dB";
+? "  Acoplamento guia vizinho (+y, 1550 nm) = " + num2str(P_viz_branch_mat(idx_1550, 2), "%.2f") + " dB | Total (+y e -y) = " + num2str(P_viz_total_mat(idx_1550, 2), "%.2f") + " dB";
+? "  Pior caso acoplamento total Banda C = " + num2str(max(P_viz_total_mat(:, 2)), "%.2f") + " dB";
+
+closeall;
+plot(lam*1e9, R_te0_mat(:, 1), P_viz_total_mat(:, 1), R_te0_mat(:, 2), P_viz_total_mat(:, 2),
+     "Comprimento de Onda (nm)", "Potencia Relativa (dB)",
+     "Parte B(v): Reflexao e Diafonia no Guia Vizinho Perpendicular (gap = 1 um)");
+legend("Reflexao R (w_ponta = 150 nm)", "Diafonia Total Guia Vizinho (150 nm)",
+       "Reflexao R (w_ponta = 80 nm)", "Diafonia Total Guia Vizinho (80 nm)");
+setplot("y min", -55);
+setplot("y max", -15);
+exportfigure("../images/parte_b_v_espectro_vizinho.png");

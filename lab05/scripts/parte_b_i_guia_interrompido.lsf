@@ -1,0 +1,210 @@
+# ============================================================
+# Lab 05 - Parte B(i): Referencia - guia interrompido
+# Solver: MODE varFDTD (2.5D)
+#
+# Objetivo:
+#   - Guia strip de Si: 450 nm x 220 nm
+#   - Extremidade abrupta (sem taper)
+#   - Excitacao TE0 em 1500-1600 nm
+#   - Reflexao total e reflexao modal TE0
+#
+# IMPORTANTE:
+#   O varFDTD usa o metodo Effective Index para reduzir a secao
+#   vertical a um problema 2D. Confira a configuracao do modo
+#   do slab no painel "Effective Index" do solver antes de rodar.
+#   A configuracao vertical exata (camada superior/BOX/substrato)
+#   deve corresponder ao stack SOI adotado na disciplina.
+# ============================================================
+
+switchtolayout;
+deleteall;
+clear;
+
+# ------------------------------------------------------------
+# 1. Parametros
+# ------------------------------------------------------------
+
+lambda_start = 1.50e-6;
+lambda_stop  = 1.60e-6;
+n_lambda     = 101;
+
+w0       = 450e-9;       # largura do guia
+thick_si = 220e-9;       # espessura do silicio
+
+# Coordenadas: propagacao em +x; largura transversal em y.
+x_min  = -9.0e-6;
+x_tip  =  4.0e-6;        # plano da terminacao abrupta
+x_max  =  9.0e-6;
+
+x_src  = -4.5e-6;       # fonte antes da terminacao
+x_mon  = -6.5e-6;       # monitores atras da fonte, lado da PML
+
+y_span_sim = 8.0e-6;
+y_span_mon = 5.0e-6;
+
+# ------------------------------------------------------------
+# 2. Guia de silicio interrompido abruptamente
+# ------------------------------------------------------------
+
+addrect;
+set("name","guia_Si_450nm");
+set("material","Si (Silicon) - Palik");
+set("x",(x_min+x_tip)/2);
+set("x span",x_tip-x_min);
+set("y",0);
+set("y span",w0);
+set("z",0);
+set("z span",thick_si);
+
+# ------------------------------------------------------------
+# 3. Solver varFDTD
+# ------------------------------------------------------------
+
+addvarfdtd;
+set("name","varFDTD");
+set("x",(x_min+x_max)/2);
+set("x span",x_max-x_min);
+set("y",0);
+set("y span",y_span_sim);
+set("z",0);
+set("z span",thick_si);
+
+set("simulation time",3000e-15);
+
+# A regiao usa PML nas quatro bordas do plano de propagacao.
+set("x min bc","PML");
+set("x max bc","PML");
+set("y min bc","PML");
+set("y max bc","PML");
+
+# Malha inicial. A convergencia deve ser verificada posteriormente.
+set("mesh accuracy",3);
+
+# ------------------------------------------------------------
+# 4. Fonte modal TE0
+# ------------------------------------------------------------
+
+addmodesource;
+set("name","fonte_TE0");
+set("injection axis","x");
+set("direction","Forward");
+set("x",x_src);
+set("y",0);
+set("y span",3.0e-6);
+set("z",0);
+set("z span",thick_si);
+set("wavelength start",lambda_start);
+set("wavelength stop",lambda_stop);
+set("mode selection","fundamental TE mode");
+updatesourcemode(1);
+
+# ------------------------------------------------------------
+# 5. Monitores de reflexao
+#
+# Ambos ficam atras da fonte, entre a fonte e a PML de entrada.
+# O monitor de potencia mede o fluxo refletido total.
+# O monitor de expansao separa a contribuicao refletida no TE0.
+# ------------------------------------------------------------
+
+# Monitor de campo/potencia no plano x = x_mon.
+addpower;
+set("name","monitor_reflexao_total");
+set("monitor type","Linear Y");
+set("x",x_mon);
+set("y",0);
+set("y span",y_span_mon);
+set("z",0);
+
+# Monitor de expansao modal associado ao monitor de campo.
+addmodeexpansion;
+set("name","expansao_TE0_refletido");
+set("monitor type","Linear Y");
+set("x",x_mon);
+set("y",0);
+set("y span",y_span_mon);
+set("z",0);
+setexpansion("input","monitor_reflexao_total");
+set("mode selection","fundamental TE mode");
+updatemodes(1);
+
+# ------------------------------------------------------------
+# 6. Configuracao espectral
+# ------------------------------------------------------------
+
+setglobalsource("wavelength start",lambda_start);
+setglobalsource("wavelength stop",lambda_stop);
+setglobalmonitor("use source limits",1);
+setglobalmonitor("frequency points",n_lambda);
+
+# ------------------------------------------------------------
+# 7. Salvar e executar
+# ------------------------------------------------------------
+
+save("../simulations/lab05_parte_b_i_guia_interrompido.lms");
+run;
+
+# ------------------------------------------------------------
+# 8. Extracao dos resultados
+# ------------------------------------------------------------
+
+# Reflexao total: o monitor esta orientado em +x e a onda refletida
+# propaga em -x. O sinal do fluxo pode ser negativo; usamos -T.
+T_ref_total = getdata("monitor_reflexao_total","T");
+lambda_total = getdata("monitor_reflexao_total","lambda");
+
+R_total = -pinch(T_ref_total);
+R_total = abs(R_total);
+
+# Reflexao no modo fundamental TE0.
+# O resultado da expansao fornece amplitudes a (incidente) e b
+# (refletida). O coeficiente modal e |b/a|^2.
+exp_TE0 = getresult("expansao_TE0_refletido","expansion for input");
+
+a_TE0 = pinch(exp_TE0.a);
+b_TE0 = pinch(exp_TE0.b);
+lambda_TE0 = exp_TE0.lambda;
+
+R_TE0 = abs(b_TE0/a_TE0)^2;
+
+# Conversao para dB.
+R_total_dB = 10*log10(max(R_total,1e-20));
+R_TE0_dB = 10*log10(max(R_TE0,1e-20));
+
+# ------------------------------------------------------------
+# 9. Graficos
+# ------------------------------------------------------------
+
+plot(lambda_total*1e9,R_total_dB,
+     "Comprimento de onda (nm)",
+     "Reflexao total (dB)",
+     "Guia interrompido - reflexao total");
+
+plot(lambda_TE0*1e9,R_TE0_dB,
+     "Comprimento de onda (nm)",
+     "Reflexao TE0 (dB)",
+     "Guia interrompido - reflexao no modo TE0");
+
+# ------------------------------------------------------------
+# 10. Valores de referencia em 1550 nm
+# ------------------------------------------------------------
+
+i1550 = find(lambda_TE0>=1.549e-6 & lambda_TE0<=1.551e-6);
+?("==============================================");
+?("Lab 05 - Parte B(i): guia interrompido");
+?("Largura do guia = "+num2str(w0*1e9)+" nm");
+?("Faixa espectral = 1500 a 1600 nm");
+
+if (length(i1550)>0) {
+    k = i1550(1);
+    ?("Reflexao TE0 em 1550 nm = "+num2str(R_TE0_dB(k))+" dB");
+    ?("Reflexao total em 1550 nm = "+num2str(R_total_dB(k))+" dB");
+}
+
+?("Compare a curva TE0 com a faixa de -7 a -9 dB citada em aula.");
+?("A estimativa da Eq. (3) e uma aproximacao de onda plana.");
+?("==============================================");
+
+# Salvar os dados espectrais para posterior analise.
+matlabsave("../images/parte_b_i_reflexao_guia_interrompido.mat",
+           lambda_total,R_total,R_total_dB,
+           lambda_TE0,R_TE0,R_TE0_dB);

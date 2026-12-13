@@ -1,0 +1,56 @@
+# Varredura de largura W (0,4 um a 3,0 um) para obter neff(W) de TE0, TE1 e TE2
+N = 27; # Passo de 0,1 um (27 pontos entre 0,4 um e 3,0 um)
+W = linspace(0.4e-6, 3.0e-6, N);
+
+# Inicializa os vetores com o índice da casca de SiO2 (1,444) como marcador de corte
+neff_TE0 = matrix(N) + 1.444;
+neff_TE1 = matrix(N) + 1.444;
+neff_TE2 = matrix(N) + 1.444;
+
+? "W (um) | neff_TE0 | neff_TE1 | neff_TE2";
+? "----------------------------------------";
+
+for (k = 1:N) {
+    switchtolayout;
+    setnamed("core", "x span", W(k));
+    setnamed("FDE", "number of trial modes", 20);
+    findmodes;
+    
+    te_idx = 0;
+    for (m = 1:20) {
+        mname = "mode" + num2str(m);
+        if (havedata(mname)) {
+            te_frac = getdata(mname, "TE polarization fraction");
+            neff_val = real(getdata(mname, "neff"));
+            
+            # Filtra apenas modos quasi-TE guiados (neff > 1,444)
+            if (te_frac > 0.5 and neff_val > 1.444) {
+                if (te_idx == 0) { neff_TE0(k) = neff_val; }
+                if (te_idx == 1) { neff_TE1(k) = neff_val; }
+                if (te_idx == 2) { neff_TE2(k) = neff_val; }
+                te_idx = te_idx + 1;
+            }
+        }
+    }
+    
+    ? num2str(W(k)*1e6) + " | " + num2str(neff_TE0(k)) + " | " + num2str(neff_TE1(k)) + " | " + num2str(neff_TE2(k));
+}
+
+# Filtra apenas os pontos onde TE1 e TE2 estão efetivamente guiados (neff > 1,444)
+idx1 = find(neff_TE1 > 1.444);
+idx2 = find(neff_TE2 > 1.444);
+
+# Plota cada curva com seu próprio vetor X usando holdon/holdoff
+closeall;
+plot(W*1e6, neff_TE0, "Largura W (um)", "Indice Efetivo (neff)", "Indice Efetivo dos Modos Quasi-TE vs. Largura W");
+holdon;
+plot(W(idx1)*1e6, neff_TE1(idx1));
+plot(W(idx2)*1e6, neff_TE2(idx2));
+holdoff;
+
+legend("TE0", "TE1", "TE2");
+setplot("y min", 1.4);
+setplot("y max", 3.0);
+
+# Salva o gráfico atualizado na pasta lab05/images
+exportfigure("../images/curvas_neff_TE0_TE1_TE2.png");

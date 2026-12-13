@@ -1,0 +1,168 @@
+# Lab 5 - Parte (a) vii: Largura de Banda (1500 a 1600 nm)
+# Avalia a resposta espectral do melhor perfil do item iv: Taper Adiabatico (alfa = 1.0)
+
+newproject;
+clear;
+
+# --- Parametros fisicos e geometricos ---
+w1 = 0.5e-6;
+w2 = 2.0e-6;
+thick = 0.22e-6;
+L_port = 1.0e-6;
+lambda0 = 1.55e-6;
+
+# =========================================================================
+# ETAPA 1: Sintese do perfil adiabatico (alfa = 1.0) em lambda0 = 1550 nm
+# =========================================================================
+n_w = 31;
+W_fde = linspace(w1, w2, n_w);
+neff_fde = matrix(n_w, 1);
+
+addrect;
+set("name", "wg_fde");
+set("x", 0); set("x span", 2e-6);
+set("y", 0); set("y span", w1);
+set("z", 0); set("z span", thick);
+set("material", "Si (Silicon) - Palik");
+
+addfde;
+set("solver type", "2D X normal");
+set("index", 1.444);
+set("wavelength", lambda0);
+set("x", 0);
+set("y", 0); set("y span", 4.5e-6);
+set("z", 0); set("z span", 2.0e-6);
+set("mesh cells y", 120);
+set("mesh cells z", 80);
+
+for (i = 1:n_w) {
+    switchtolayout;
+    setnamed("wg_fde", "y span", W_fde(i));
+    findmodes;
+    neff_fde(i) = real(getdata("FDE::data::mode1", "neff"));
+}
+
+n_pts_poly = 151;
+W_grid = linspace(w1, w2, n_pts_poly);
+neff_grid = interp(neff_fde, W_fde, W_grid);
+
+z_adiab = matrix(n_pts_poly, 1);
+z_adiab(1) = 0;
+alfa_ref = 1.0;
+
+for (k = 2:n_pts_poly) {
+    theta_1 = alfa_ref * lambda0 / (2 * W_grid(k-1) * neff_grid(k-1));
+    theta_2 = alfa_ref * lambda0 / (2 * W_grid(k)   * neff_grid(k));
+    inv_slope_1 = 1 / (2 * tan(theta_1));
+    inv_slope_2 = 1 / (2 * tan(theta_2));
+    z_adiab(k) = z_adiab(k-1) + 0.5 * (inv_slope_1 + inv_slope_2) * (W_grid(k) - W_grid(k-1));
+}
+
+L_taper = z_adiab(n_pts_poly);
+
+# =========================================================================
+# ETAPA 2: Montagem da geometria e do solver EME
+# =========================================================================
+switchtolayout;
+deleteall;
+
+addrect;
+set("name", "wg_in");
+set("x min", -L_port); set("x max", 0);
+set("y", 0); set("y span", w1);
+set("z", 0); set("z span", thick);
+set("material", "Si (Silicon) - Palik");
+
+addrect;
+set("name", "wg_out");
+set("x min", L_taper); set("x max", L_taper + L_port);
+set("y", 0); set("y span", w2);
+set("z", 0); set("z span", thick);
+set("material", "Si (Silicon) - Palik");
+
+vtx = matrix(2 * n_pts_poly, 2);
+for (k = 1:n_pts_poly) {
+    vtx(k, 1) = z_adiab(k);
+    vtx(k, 2) = 0.5 * W_grid(k);
+    vtx(2*n_pts_poly - k + 1, 1) = z_adiab(k);
+    vtx(2*n_pts_poly - k + 1, 2) = -0.5 * W_grid(k);
+}
+
+addpoly;
+set("name", "taper_body");
+set("x", 0); set("y", 0); set("z", 0); set("z span", thick);
+set("vertices", vtx);
+set("material", "Si (Silicon) - Palik");
+
+addeme;
+set("index", 1.444);
+set("wavelength", lambda0);
+set("x min", -0.5e-6);
+set("y", 0); set("y span", 4.5e-6);
+set("z", 0); set("z span", 2.0e-6);
+set("number of cell groups", 3);
+set("group spans", [0.5e-6; L_taper; 0.5e-6]);
+set("cells", [1; 30; 1]);
+set("subcell method", [0; 1; 0]);
+set("number of modes for all cell groups", 15);
+
+setnamed("EME::Ports::port_1", "use full simulation span", 1);
+setnamed("EME::Ports::port_1", "mode selection", "fundamental TE mode");
+setnamed("EME::Ports::port_2", "use full simulation span", 1);
+setnamed("EME::Ports::port_2", "mode selection", "fundamental TE mode");
+
+save("../simulations/lab05_parte_a_vii.lms");
+
+# =========================================================================
+# ETAPA 3: Varredura de Comprimento de Onda (1500 a 1600 nm, passo 5 nm)
+# =========================================================================
+n_lam = 21;
+lambda_vec = linspace(1.50e-6, 1.60e-6, n_lam);
+T_banda  = matrix(n_lam, 1);
+IL_banda = matrix(n_lam, 1);
+
+for (w = 1:n_lam) {
+    switchtolayout;
+    setnamed("EME", "wavelength", lambda_vec(w));
+
+    select("EME::Ports::port_1");
+    shiftselect("EME::Ports::port_2");
+    updateportmodes;
+
+    run;
+    emepropagate;
+
+    S = getresult("EME", "user s matrix");
+    T_val = abs(S(2, 1))^2;
+    T_banda(w)  = T_val * 100;
+    IL_banda(w) = -10 * log10(T_val);
+}
+
+save;
+
+# =========================================================================
+# ETAPA 4: Impressao da tabela e exportacao dos graficos
+# =========================================================================
+? "==================================================================";
+? "  LARGURA DE BANDA - TAPER ADIABATICO (alfa = 1.0, L = " + num2str(L_taper*1e6, "%.3f") + " um)";
+? "  Lambda (nm)  |  Transmissao TE0 -> TE0 (%)  |  Perda Ins. (dB)  ";
+? "==================================================================";
+for (w = 1:n_lam) {
+    ? "    " + num2str(lambda_vec(w)*1e9, "%.1f") + "     |            " +
+      num2str(T_banda(w), "%.4f") + "          |       " +
+      num2str(IL_banda(w), "%.4f");
+}
+? "==================================================================";
+? "Transmissao minima na banda: " + num2str(min(T_banda), "%.4f") + "%";
+? "Transmissao maxima na banda: " + num2str(max(T_banda), "%.4f") + "%";
+? "Variacao pico-a-pico (ripple): " + num2str(max(T_banda) - min(T_banda), "%.4f") + "%";
+
+closeall;
+plot(lambda_vec*1e9, T_banda, "Comprimento de Onda (nm)", "Transmissao TE0 -> TE0 (%)", "Parte A(vii): Largura de Banda (1500 - 1600 nm)");
+setplot("y min", 95);
+setplot("y max", 100.5);
+exportfigure("../images/parte_a_vii_banda_transmissao.png");
+
+closeall;
+plot(lambda_vec*1e9, IL_banda, "Comprimento de Onda (nm)", "Perda de Insercao (dB)", "Parte A(vii): Perda de Insercao na Banda (1500 - 1600 nm)");
+exportfigure("../images/parte_a_vii_banda_il.png");

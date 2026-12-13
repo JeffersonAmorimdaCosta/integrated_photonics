@@ -1,0 +1,132 @@
+# Lab 5 - Parte B(i): Referencia - Guia de 450 nm interrompido abruptamente (varFDTD)
+# Mede R = |S11|^2 de 1500 a 1600 nm e compara com a aproximacao de Fresnel
+
+newproject;
+clear;
+
+# --- Parametros fisicos e geometricos ---
+w0 = 0.45e-6;
+thick = 0.22e-6;
+L_wg_in = 4.0e-6;    # Trecho do guia antes do corte em x = 0
+L_free = 4.5e-6;     # Zona livre de SiO2 apos a ponta abrupta
+lambda_start = 1.50e-6;
+lambda_stop  = 1.60e-6;
+n_freq = 51;
+
+# 1. Guia reto de silicio interrompido em x = 0
+addrect;
+set("name", "wg_abrupto");
+set("x min", -L_wg_in); set("x max", 0);
+set("y", 0); set("y span", w0);
+set("z", 0); set("z span", thick);
+set("material", "Si (Silicon) - Palik");
+
+# 2. Solver 2.5D varFDTD (usa slab TE fundamental por padrao)
+addvarfdtd;
+set("index", 1.444);
+set("x min", -3.0e-6);
+set("x max", L_free);
+set("y", 0); set("y span", 6.0e-6);
+set("z", 0); set("z span", 2.0e-6);
+set("x0", -1.0e-6);
+set("y0", 0);
+set("simulation time", 1500e-15);
+set("auto shutoff min", 1e-7);
+
+# 3. Refinamento de malha sobre o nucleo e a interface abrupta
+addmesh;
+set("name", "mesh_interface");
+set("dx", 15e-9);
+set("dy", 15e-9);
+set("override z mesh", 0);
+set("x min", -3.0e-6); set("x max", 1.0e-6);
+set("y", 0); set("y span", 1.2e-6);
+set("z", 0); set("z span", 0.5e-6);
+
+# 4. Fonte modal TE0 propagando em +x
+addmodesource;
+set("name", "source_te0");
+set("injection axis", "x-axis");
+set("direction", "Forward");
+set("x", -1.5e-6);
+set("y", 0); set("y span", 3.0e-6);
+set("wavelength start", lambda_start);
+set("wavelength stop", lambda_stop);
+set("mode selection", "fundamental mode");
+
+# 5. Monitores de reflexao atras da fonte (x = -2.2 um)
+setglobalmonitor("frequency points", n_freq);
+
+adddftmonitor;
+set("name", "R_monitor");
+set("monitor type", "Linear Y");
+set("x", -2.2e-6);
+set("y", 0); set("y span", 3.0e-6);
+
+addmodeexpansion;
+set("name", "expansion_refl");
+set("monitor type", "Linear Y");
+set("x", -2.2e-6);
+set("y", 0); set("y span", 3.0e-6);
+set("mode selection", "fundamental mode");
+setexpansion("refl", "R_monitor");
+
+# 6. Monitor de perfil de campo xy em 1550 nm
+adddftmonitor;
+set("name", "field_xy");
+set("monitor type", "2D Z-normal");
+set("spatial interpolation", "specified position");
+set("x min", -2.5e-6); set("x max", 4.0e-6);
+set("y", 0); set("y span", 5.0e-6);
+set("z", 0);
+set("override global monitor settings", 1);
+set("frequency points", 1);
+
+save("../simulations/lab05_parte_b_i.lms");
+run;
+
+# --- Extracao dos resultados ---
+exp_res = getresult("expansion_refl", "expansion for refl");
+lam = exp_res.lambda;
+R_te0 = abs(exp_res.T_backward);
+R_dB = 10 * log10(R_te0);
+
+# Reflexao total atras da fonte
+R_tot = abs(transmission("R_monitor"));
+R_tot_dB = 10 * log10(R_tot);
+
+idx_1500 = find(lam, 1.50e-6);
+idx_1550 = find(lam, 1.55e-6);
+idx_1600 = find(lam, 1.60e-6);
+
+# Estimativa analitica de Fresnel em 1550 nm usando o resultado 'neff' do monitor
+neff_ds = getresult("expansion_refl", "neff");
+neff_vec = real(neff_ds.neff);
+if (length(neff_vec) >= idx_1550) {
+    neff_1550 = neff_vec(idx_1550);
+} else {
+    neff_1550 = neff_vec(1);
+}
+n_clad = 1.444;
+R_fresnel = ((neff_1550 - n_clad) / (neff_1550 + n_clad))^2;
+R_fresnel_dB = 10 * log10(R_fresnel);
+
+? "=== Parte B(i): Guia de 450 nm Interrompido Abruptamente ===";
+? "neff_TE0 (1550 nm) = " + num2str(neff_1550, "%.4f") + " | R_Fresnel (onda plana) = " + num2str(R_fresnel_dB, "%.2f") + " dB";
+? "R_modal (1500 nm) = " + num2str(R_dB(idx_1500), "%.2f") + " dB (" + num2str(R_te0(idx_1500)*100, "%.2f") + "%)";
+? "R_modal (1550 nm) = " + num2str(R_dB(idx_1550), "%.2f") + " dB (" + num2str(R_te0(idx_1550)*100, "%.2f") + "%)";
+? "R_modal (1600 nm) = " + num2str(R_dB(idx_1600), "%.2f") + " dB (" + num2str(R_te0(idx_1600)*100, "%.2f") + "%)";
+
+closeall;
+plot(lam*1e9, R_dB, R_tot_dB, "Comprimento de Onda (nm)", "Reflexao (dB)", "Parte B(i): Reflexao - Guia Abrupto (w0 = 450 nm)");
+legend("Modal TE0 (|S11|^2)", "Total no monitor (R_monitor)");
+setplot("y min", -20);
+setplot("y max", -5);
+exportfigure("../images/parte_b_i_abrupto_R.png");
+
+# Mapa de intensidade |E|^2 (escala logaritmica) em 1550 nm
+E2 = pinch(getelectric("field_xy"));
+x_f = getdata("field_xy", "x");
+y_f = getdata("field_xy", "y");
+image(x_f*1e6, y_f*1e6, log10(E2 + 1e-12), "x (um)", "y (um)", "Perfil log10(|E|^2) - Terminacao Abrupta (1550 nm)");
+exportfigure("../images/parte_b_i_abrupto_campo.png");

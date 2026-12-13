@@ -1,0 +1,89 @@
+newproject;
+switchtolayout;
+
+# Parâmetros geométricos (W1 = 450 nm -> W2 = 550 nm)
+W1    = 0.45e-6;
+W2    = 0.55e-6;
+h_wg  = 0.22e-6;
+L_nom = 2.0e-6;
+
+# 1. Guia de entrada (W1 = 450 nm)
+addrect;
+set("name", "wg_in");
+set("x min", -2e-6); set("x max", 0);
+set("y", 0);         set("y span", W1);
+set("z", 0);         set("z span", h_wg);
+set("material", "Si (Silicon) - Palik");
+
+# 2. Taper linear (polígono no plano xy)
+addpoly;
+set("name", "taper");
+set("x", 0); set("y", 0);
+set("z", 0); set("z span", h_wg);
+set("material", "Si (Silicon) - Palik");
+V = [0, W1/2; L_nom, W2/2; L_nom, -W2/2; 0, -W1/2];
+set("vertices", V);
+
+# 3. Guia de saída (W2 = 550 nm)
+addrect;
+set("name", "wg_out");
+set("x min", L_nom); set("x max", L_nom + 2e-6);
+set("y", 0);         set("y span", W2);
+set("z", 0);         set("z span", h_wg);
+set("material", "Si (Silicon) - Palik");
+
+# 4. Configuração do Solver EME
+addeme;
+set("wavelength", 1.55e-6);
+set("background material", "SiO2 (Glass) - Palik");
+set("y", 0); set("y span", 3.0e-6);
+set("z", 0); set("z span", 2.0e-6);
+
+# Configuração dos 3 grupos de células (Entrada | Taper | Saída)
+set("x min", -1.0e-6);
+set("number of cell groups", 3);
+set("group spans", [1.0e-6; L_nom; 1.0e-6]);
+set("cells", [1; 30; 1]);
+set("subcell method", [0; 0; 0]); # 0 = aproximação em degraus (evita singularidade do CVCS em L = 0)
+set("number of modes for all cell groups", 10);
+
+# Seleciona o modo fundamental TE0 nas portas 1 e 2
+setnamed("EME::Ports::port_1", "mode selection", "fundamental TE mode");
+setnamed("EME::Ports::port_2", "mode selection", "fundamental TE mode");
+
+# Salva o projeto no disco antes de executar o solver EME
+save("../simulations/lab05_eme_450_550.lms");
+
+# Calcula os modos e propaga
+run;
+emepropagate;
+
+# 5. Varredura de comprimento L de 0 um (degrau abrupto) até 5,0 um
+setemeanalysis("propagation sweep", 1);
+setemeanalysis("parameter", "group span 2");
+setemeanalysis("start", 0);
+setemeanalysis("stop", 5.0e-6);
+setemeanalysis("number of points", 51); # Passo de 0,1 um
+emesweep("propagation sweep");
+
+S = getemesweep("S");
+L_vec = S.group_span_2;
+T_TE0 = abs(S.s21)^2;
+IL_dB = -10 * log10(T_TE0);
+R_dB  = 10 * log10(abs(S.s11)^2);
+
+# Exibe valores-chave no Script Prompt
+? "L (um) | Transmissao TE0 (%) | Perda IL (dB) | Reflexao R (dB)";
+? "----------------------------------------------------------------";
+idx_show = [1, 6, 11, 16, 21, 31, 51]; # L = 0; 0.5; 1.0; 1.5; 2.0; 3.0; 5.0 um
+for (k = 1:length(idx_show)) {
+    idx = idx_show(k);
+    ? num2str(L_vec(idx)*1e6) + " | " + num2str(T_TE0(idx)*100) + "% | " + num2str(IL_dB(idx)) + " | " + num2str(R_dB(idx));
+}
+
+# 6. Gera e salva o gráfico de Transmissão vs. Comprimento L
+closeall;
+plot(L_vec*1e6, T_TE0*100, "Comprimento L (um)", "Transmissao TE0 -> TE0 (%)", "Taper Linear 450 nm -> 550 nm (EME)");
+setplot("y min", 98);
+setplot("y max", 100.05);
+exportfigure("../images/taper_450_550_transmissao.png");

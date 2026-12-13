@@ -1,0 +1,364 @@
+# Lab 5 - Parte B(vi): Testes de Convergencia Completos (MODE-varFDTD e MODE-EME)
+# Dispositivo: Taper invertido otimizado (450 nm -> 80 nm, L = 20 um, 1550 nm)
+
+newproject;
+clear;
+
+# --- Parametros base ---
+w0 = 0.45e-6;
+wt = 80e-9;
+L_taper = 20.0e-6;
+thick = 0.22e-6;
+L_wg_in = 4.0e-6;
+lambda0 = 1.55e-6;
+n_clad = 1.444;
+
+# Valores de referencia convergidos
+dx_ref = 20e-9;
+dy_ref = 15e-9;
+L_free_ref = 4.5e-6;
+t_sim_ref = 2200e-15;
+
+# =========================================================================
+# TESTE 1 (varFDTD): Convergencia com a Malha (dx, dy)
+# =========================================================================
+dx_list = [40, 30, 20, 15] * 1e-9;
+dy_list = [30, 22, 15, 10] * 1e-9;
+n_m = length(dx_list);
+R_mesh_dB = matrix(n_m, 1);
+
+? "=== Parte B(vi) - Teste 1: Convergencia com a Malha (varFDTD) ===";
+? "dx (nm) | dy (nm) | R_modal (dB) | Variacao vs. mais fina (dB)";
+
+for (i = 1:n_m) {
+    newproject;
+    addrect; set("name", "wg_in"); set("x min", -L_wg_in); set("x max", 0);
+    set("y", 0); set("y span", w0); set("z", 0); set("z span", thick);
+    set("material", "Si (Silicon) - Palik");
+
+    vtx = [0, 0.5*w0; L_taper, 0.5*wt; L_taper, -0.5*wt; 0, -0.5*w0];
+    addpoly; set("name", "taper_inv"); set("x", 0); set("y", 0); set("z", 0); set("z span", thick);
+    set("vertices", vtx); set("material", "Si (Silicon) - Palik");
+
+    addvarfdtd; set("index", n_clad);
+    set("x min", -3.0e-6); set("x max", L_taper + L_free_ref);
+    set("y", 0); set("y span", 10.0e-6); set("z", 0); set("z span", 2.0e-6);
+    set("x0", -1.0e-6); set("y0", 0);
+    set("simulation time", t_sim_ref); set("auto shutoff min", 1e-7);
+
+    addmesh; set("name", "mesh_taper");
+    set("dx", dx_list(i)); set("dy", dy_list(i)); set("override z mesh", 0);
+    set("x min", -3.0e-6); set("x max", L_taper + 1.0e-6);
+    set("y", 0); set("y span", 2.0e-6); set("z", 0); set("z span", 0.5e-6);
+
+    addmodesource; set("name", "src"); set("injection axis", "x-axis"); set("direction", "Forward");
+    set("x", -1.5e-6); set("y", 0); set("y span", 3.0e-6);
+    set("wavelength start", lambda0); set("wavelength stop", lambda0);
+    set("mode selection", "fundamental mode");
+    setglobalmonitor("frequency points", 1);
+
+    adddftmonitor; set("name", "R_mon"); set("monitor type", "Linear Y");
+    set("x", -2.2e-6); set("y", 0); set("y span", 3.0e-6);
+    addmodeexpansion; set("name", "exp_r"); set("monitor type", "Linear Y");
+    set("x", -2.2e-6); set("y", 0); set("y span", 3.0e-6);
+    set("mode selection", "fundamental mode"); setexpansion("refl", "R_mon");
+
+    save("../simulations/lab05_parte_b_vi_temp.lms");
+    run;
+    res = getresult("exp_r", "expansion for refl");
+    R_mesh_dB(i) = 10 * log10(abs(res.T_backward(1)) + 1e-12);
+}
+
+for (i = 1:n_m) {
+    ? "  " + num2str(dx_list(i)*1e9, "%4.0f") + "  |  " + num2str(dy_list(i)*1e9, "%4.0f") + "  |   " +
+      num2str(R_mesh_dB(i), "%6.2f") + "   |          " + num2str(abs(R_mesh_dB(i) - R_mesh_dB(n_m)), "%5.2f");
+}
+
+# =========================================================================
+# TESTE 2 (varFDTD): Distancia entre a Ponta e a PML (L_free)
+# =========================================================================
+L_free_list = [1.5, 3.0, 4.5, 6.0] * 1e-6;
+n_p = length(L_free_list);
+R_pml_dB = matrix(n_p, 1);
+
+? "=== Parte B(vi) - Teste 2: Distancia Ponta-PML (varFDTD) ===";
+? "L_free (um) | R_modal (dB) | Variacao vs. L_free = 6 um (dB)";
+
+for (i = 1:n_p) {
+    newproject;
+    addrect; set("name", "wg_in"); set("x min", -L_wg_in); set("x max", 0);
+    set("y", 0); set("y span", w0); set("z", 0); set("z span", thick);
+    set("material", "Si (Silicon) - Palik");
+
+    vtx = [0, 0.5*w0; L_taper, 0.5*wt; L_taper, -0.5*wt; 0, -0.5*w0];
+    addpoly; set("name", "taper_inv"); set("x", 0); set("y", 0); set("z", 0); set("z span", thick);
+    set("vertices", vtx); set("material", "Si (Silicon) - Palik");
+
+    addvarfdtd; set("index", n_clad);
+    set("x min", -3.0e-6); set("x max", L_taper + L_free_list(i));
+    set("y", 0); set("y span", 10.0e-6); set("z", 0); set("z span", 2.0e-6);
+    set("x0", -1.0e-6); set("y0", 0);
+    set("simulation time", t_sim_ref); set("auto shutoff min", 1e-7);
+
+    addmesh; set("name", "mesh_taper");
+    set("dx", dx_ref); set("dy", dy_ref); set("override z mesh", 0);
+    set("x min", -3.0e-6); set("x max", L_taper + 1.0e-6);
+    set("y", 0); set("y span", 2.0e-6); set("z", 0); set("z span", 0.5e-6);
+
+    addmodesource; set("name", "src"); set("injection axis", "x-axis"); set("direction", "Forward");
+    set("x", -1.5e-6); set("y", 0); set("y span", 3.0e-6);
+    set("wavelength start", lambda0); set("wavelength stop", lambda0);
+    set("mode selection", "fundamental mode");
+    setglobalmonitor("frequency points", 1);
+
+    adddftmonitor; set("name", "R_mon"); set("monitor type", "Linear Y");
+    set("x", -2.2e-6); set("y", 0); set("y span", 3.0e-6);
+    addmodeexpansion; set("name", "exp_r"); set("monitor type", "Linear Y");
+    set("x", -2.2e-6); set("y", 0); set("y span", 3.0e-6);
+    set("mode selection", "fundamental mode"); setexpansion("refl", "R_mon");
+
+    save("../simulations/lab05_parte_b_vi_temp.lms");
+    run;
+    res = getresult("exp_r", "expansion for refl");
+    R_pml_dB(i) = 10 * log10(abs(res.T_backward(1)) + 1e-12);
+}
+
+for (i = 1:n_p) {
+    ? "    " + num2str(L_free_list(i)*1e6, "%4.1f") + "    |   " +
+      num2str(R_pml_dB(i), "%6.2f") + "   |            " + num2str(abs(R_pml_dB(i) - R_pml_dB(n_p)), "%5.2f");
+}
+
+# =========================================================================
+# TESTE 3 (varFDTD): Tempo de Simulacao (simulation time)
+# =========================================================================
+t_list = [500, 800, 1500, 2500] * 1e-15;
+n_t = length(t_list);
+R_time_dB = matrix(n_t, 1);
+
+? "=== Parte B(vi) - Teste 3: Tempo de Simulacao (varFDTD) ===";
+? "Tempo (fs) | R_modal (dB) | Variacao vs. 2500 fs (dB)";
+
+for (i = 1:n_t) {
+    newproject;
+    addrect; set("name", "wg_in"); set("x min", -L_wg_in); set("x max", 0);
+    set("y", 0); set("y span", w0); set("z", 0); set("z span", thick);
+    set("material", "Si (Silicon) - Palik");
+
+    vtx = [0, 0.5*w0; L_taper, 0.5*wt; L_taper, -0.5*wt; 0, -0.5*w0];
+    addpoly; set("name", "taper_inv"); set("x", 0); set("y", 0); set("z", 0); set("z span", thick);
+    set("vertices", vtx); set("material", "Si (Silicon) - Palik");
+
+    addvarfdtd; set("index", n_clad);
+    set("x min", -3.0e-6); set("x max", L_taper + L_free_ref);
+    set("y", 0); set("y span", 10.0e-6); set("z", 0); set("z span", 2.0e-6);
+    set("x0", -1.0e-6); set("y0", 0);
+    set("simulation time", t_list(i)); set("auto shutoff min", 1e-8);
+
+    addmesh; set("name", "mesh_taper");
+    set("dx", dx_ref); set("dy", dy_ref); set("override z mesh", 0);
+    set("x min", -3.0e-6); set("x max", L_taper + 1.0e-6);
+    set("y", 0); set("y span", 2.0e-6); set("z", 0); set("z span", 0.5e-6);
+
+    addmodesource; set("name", "src"); set("injection axis", "x-axis"); set("direction", "Forward");
+    set("x", -1.5e-6); set("y", 0); set("y span", 3.0e-6);
+    set("wavelength start", lambda0); set("wavelength stop", lambda0);
+    set("mode selection", "fundamental mode");
+    setglobalmonitor("frequency points", 1);
+
+    adddftmonitor; set("name", "R_mon"); set("monitor type", "Linear Y");
+    set("x", -2.2e-6); set("y", 0); set("y span", 3.0e-6);
+    addmodeexpansion; set("name", "exp_r"); set("monitor type", "Linear Y");
+    set("x", -2.2e-6); set("y", 0); set("y span", 3.0e-6);
+    set("mode selection", "fundamental mode"); setexpansion("refl", "R_mon");
+
+    save("../simulations/lab05_parte_b_vi_temp.lms");
+    run;
+    res = getresult("exp_r", "expansion for refl");
+    R_time_dB(i) = 10 * log10(abs(res.T_backward(1)) + 1e-12);
+}
+
+for (i = 1:n_t) {
+    ? "   " + num2str(t_list(i)*1e15, "%5.0f") + "   |   " +
+      num2str(R_time_dB(i), "%6.2f") + "   |          " + num2str(abs(R_time_dB(i) - R_time_dB(n_t)), "%5.2f");
+}
+
+# =========================================================================
+# TESTE 4 (varFDTD): Modo do Slab na Aba Effective Index
+# =========================================================================
+? "=== Parte B(vi) - Teste 4: Modo do Slab / Ponto de Referencia (Effective Index) ===";
+R_slab_dB = matrix(3, 1);
+
+for (s_case = 1:3) {
+    newproject;
+    addrect; set("name", "wg_in"); set("x min", -L_wg_in); set("x max", 0);
+    set("y", 0); set("y span", w0); set("z", 0); set("z span", thick);
+    set("material", "Si (Silicon) - Palik");
+
+    vtx = [0, 0.5*w0; L_taper, 0.5*wt; L_taper, -0.5*wt; 0, -0.5*w0];
+    addpoly; set("name", "taper_inv"); set("x", 0); set("y", 0); set("z", 0); set("z span", thick);
+    set("vertices", vtx); set("material", "Si (Silicon) - Palik");
+
+    addvarfdtd; set("index", n_clad);
+    set("x min", -3.0e-6); set("x max", L_taper + L_free_ref);
+    set("y", 0); set("y span", 10.0e-6); set("z", 0); set("z span", 2.0e-6);
+    set("simulation time", t_sim_ref); set("auto shutoff min", 1e-7);
+
+    if (s_case == 1) {
+        # Caso 1: Ponto no nucleo (y0 = 0), modo fundamental TE0 do slab
+        set("x0", -1.0e-6); set("y0", 0);
+        set("polarization", "E mode (TE)");
+    }
+    if (s_case == 2) {
+        # Caso 2: Ponto no nucleo (y0 = 0), modo fundamental TM0 do slab
+        set("x0", -1.0e-6); set("y0", 0);
+        set("polarization", "H mode (TM)");
+    }
+    if (s_case == 3) {
+        # Caso 3: Ponto fora do nucleo (y0 = 2.5 um, apenas SiO2)
+        set("x0", -1.0e-6); set("y0", 2.5e-6);
+        set("polarization", "E mode (TE)");
+    }
+
+    addmesh; set("name", "mesh_taper");
+    set("dx", dx_ref); set("dy", dy_ref); set("override z mesh", 0);
+    set("x min", -3.0e-6); set("x max", L_taper + 1.0e-6);
+    set("y", 0); set("y span", 2.0e-6); set("z", 0); set("z span", 0.5e-6);
+
+    addmodesource; set("name", "src"); set("injection axis", "x-axis"); set("direction", "Forward");
+    set("x", -1.5e-6); set("y", 0); set("y span", 3.0e-6);
+    set("wavelength start", lambda0); set("wavelength stop", lambda0);
+    set("mode selection", "fundamental mode");
+    setglobalmonitor("frequency points", 1);
+
+    adddftmonitor; set("name", "R_mon"); set("monitor type", "Linear Y");
+    set("x", -2.2e-6); set("y", 0); set("y span", 3.0e-6);
+    addmodeexpansion; set("name", "exp_r"); set("monitor type", "Linear Y");
+    set("x", -2.2e-6); set("y", 0); set("y span", 3.0e-6);
+    set("mode selection", "fundamental mode"); setexpansion("refl", "R_mon");
+
+    save("../simulations/lab05_parte_b_vi_temp.lms");
+    run;
+    res = getresult("exp_r", "expansion for refl");
+    R_slab_dB(s_case) = 10 * log10(abs(res.T_backward(1)) + 1e-12);
+}
+
+? "Caso 1 (Nucleo y0 = 0, E mode TE do slab - correto): R = " + num2str(R_slab_dB(1), "%.2f") + " dB";
+? "Caso 2 (Nucleo y0 = 0, H mode TM do slab):           R = " + num2str(R_slab_dB(2), "%.2f") + " dB";
+? "Caso 3 (Revestimento y0 = 2.5 um, sem slab de Si):   R = " + num2str(R_slab_dB(3), "%.2f") + " dB";
+
+# =========================================================================
+# TESTE 5 (EME): Convergencia com o Numero de Modos
+# =========================================================================
+modes_list = [10, 20, 30, 40, 50];
+n_mod = length(modes_list);
+R_eme_modes_dB = matrix(n_mod, 1);
+
+? "=== Parte B(vi) - Teste 5: Convergencia com Numero de Modos (EME, 50 celulas) ===";
+? "N_modos | R_EME (dB) | Variacao vs. 50 modos (dB)";
+
+for (i = 1:n_mod) {
+    newproject;
+    addrect; set("name", "wg_in"); set("x min", -2.0e-6); set("x max", 0);
+    set("y", 0); set("y span", w0); set("z", 0); set("z span", thick);
+    set("material", "Si (Silicon) - Palik");
+
+    vtx = [0, 0.5*w0; L_taper, 0.5*wt; L_taper, -0.5*wt; 0, -0.5*w0];
+    addpoly; set("name", "taper_inv"); set("x", 0); set("y", 0); set("z", 0); set("z span", thick);
+    set("vertices", vtx); set("material", "Si (Silicon) - Palik");
+
+    addeme; set("index", n_clad); set("wavelength", lambda0);
+    set("x min", -1.0e-6); set("y", 0); set("y span", 8.0e-6);
+    set("y min bc", "PML"); set("y max bc", "PML");
+    set("z", 0); set("z span", 2.0e-6);
+    set("number of cell groups", 3);
+    set("group spans", [1.0e-6; L_taper; 2.0e-6]);
+    set("cells", [1; 50; 1]);
+    set("subcell method", [0; 1; 0]);
+    set("number of modes for all cell groups", modes_list(i));
+
+    setnamed("EME::Ports::port_1", "use full simulation span", 1);
+    setnamed("EME::Ports::port_1", "mode selection", "fundamental TE mode");
+    setnamed("EME::Ports::port_2", "use full simulation span", 1);
+    setnamed("EME::Ports::port_2", "mode selection", "fundamental mode");
+
+    save("../simulations/lab05_parte_b_vi_temp.lms");
+    run;
+    emepropagate;
+    S = getresult("EME", "user s matrix");
+    R_eme_modes_dB(i) = 10 * log10(abs(S(1, 1))^2 + 1e-12);
+}
+
+for (i = 1:n_mod) {
+    ? "  " + num2str(modes_list(i), "%3.0f") + "   |   " +
+      num2str(R_eme_modes_dB(i), "%6.2f") + "   |         " + num2str(abs(R_eme_modes_dB(i) - R_eme_modes_dB(n_mod)), "%5.2f");
+}
+
+# =========================================================================
+# TESTE 6 (EME): Convergencia com o Numero de Celulas do Taper
+# =========================================================================
+cells_list = [10, 25, 50, 100, 150];
+n_cel = length(cells_list);
+R_eme_cells_dB = matrix(n_cel, 1);
+
+? "=== Parte B(vi) - Teste 6: Convergencia com Numero de Celulas (EME, 30 modos) ===";
+? "N_celulas | R_EME (dB) | Variacao vs. 150 celulas (dB)";
+
+for (i = 1:n_cel) {
+    newproject;
+    addrect; set("name", "wg_in"); set("x min", -2.0e-6); set("x max", 0);
+    set("y", 0); set("y span", w0); set("z", 0); set("z span", thick);
+    set("material", "Si (Silicon) - Palik");
+
+    vtx = [0, 0.5*w0; L_taper, 0.5*wt; L_taper, -0.5*wt; 0, -0.5*w0];
+    addpoly; set("name", "taper_inv"); set("x", 0); set("y", 0); set("z", 0); set("z span", thick);
+    set("vertices", vtx); set("material", "Si (Silicon) - Palik");
+
+    addeme; set("index", n_clad); set("wavelength", lambda0);
+    set("x min", -1.0e-6); set("y", 0); set("y span", 8.0e-6);
+    set("y min bc", "PML"); set("y max bc", "PML");
+    set("z", 0); set("z span", 2.0e-6);
+    set("number of cell groups", 3);
+    set("group spans", [1.0e-6; L_taper; 2.0e-6]);
+    set("cells", [1; cells_list(i); 1]);
+    set("subcell method", [0; 1; 0]);
+    set("number of modes for all cell groups", 30);
+
+    setnamed("EME::Ports::port_1", "use full simulation span", 1);
+    setnamed("EME::Ports::port_1", "mode selection", "fundamental TE mode");
+    setnamed("EME::Ports::port_2", "use full simulation span", 1);
+    setnamed("EME::Ports::port_2", "mode selection", "fundamental mode");
+
+    save("../simulations/lab05_parte_b_vi_temp.lms");
+    run;
+    emepropagate;
+    S = getresult("EME", "user s matrix");
+    R_eme_cells_dB(i) = 10 * log10(abs(S(1, 1))^2 + 1e-12);
+}
+
+for (i = 1:n_cel) {
+    ? "   " + num2str(cells_list(i), "%4.0f") + "   |   " +
+      num2str(R_eme_cells_dB(i), "%6.2f") + "   |          " + num2str(abs(R_eme_cells_dB(i) - R_eme_cells_dB(n_cel)), "%5.2f");
+}
+
+# =========================================================================
+# Exportacao dos 5 graficos de convergencia (escala automatica)
+# =========================================================================
+closeall;
+plot(dx_list*1e9, R_mesh_dB, "Passo da Malha dx (nm)", "Reflexao |S11|^2 (dB)", "Parte B(vi): Convergencia com a Malha (varFDTD)");
+exportfigure("../images/parte_b_vi_varfdtd_malha.png");
+
+closeall;
+plot(L_free_list*1e6, R_pml_dB, "Distancia Ponta-PML L_free (um)", "Reflexao |S11|^2 (dB)", "Parte B(vi): Convergencia com Distancia da PML (varFDTD)");
+exportfigure("../images/parte_b_vi_varfdtd_pml.png");
+
+closeall;
+plot(t_list*1e15, R_time_dB, "Tempo de Simulacao (fs)", "Reflexao |S11|^2 (dB)", "Parte B(vi): Convergencia com Tempo de Simulacao (varFDTD)");
+exportfigure("../images/parte_b_vi_varfdtd_tempo.png");
+
+closeall;
+plot(modes_list, R_eme_modes_dB, "Numero de Modos por Celula", "Reflexao |S11|^2 (dB)", "Parte B(vi): Convergencia com Numero de Modos (EME)");
+exportfigure("../images/parte_b_vi_eme_modos.png");
+
+closeall;
+plot(cells_list, R_eme_cells_dB, "Numero de Celulas no Taper", "Reflexao |S11|^2 (dB)", "Parte B(vi): Convergencia com Numero de Celulas (EME)");
+exportfigure("../images/parte_b_vi_eme_celulas.png");
